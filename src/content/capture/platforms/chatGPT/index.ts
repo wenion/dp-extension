@@ -18,7 +18,7 @@ export const chatgptPlatform = {
     );
 
     group.add(
-       mountChatGPTFetch(sendUserTrace),
+      mountChatGPTFetch(sendUserTrace),
     );
 
     return () => group.dispose();

@@ -66,7 +66,7 @@ export function createChatGPTFetchHandler(
             messageId: requestId,
             message: content,
             timestamp: Date.now(),
-          });
+          } as UserEvent);
         }
       }
       return;
@@ -86,7 +86,7 @@ export function createChatGPTFetchHandler(
           messageId: requestId,
           message: content,
           timestamp: Date.now(),
-        });
+        } as UserEvent);
       }
     }
 

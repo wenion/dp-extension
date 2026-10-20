@@ -1,4 +1,3 @@
-
 import {
   MESSAGE_SENDER,
   INTERCEPTOR_TYPE,
