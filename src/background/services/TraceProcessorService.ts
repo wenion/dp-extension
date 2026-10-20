@@ -143,7 +143,9 @@ export class TraceProcessorService {
     return results;
   }
 
-  private process(traces: Trace[]): Trace[] {
+  private process(
+    traces: Trace[],
+  ): Trace[] {
     const {
       groups: textEditTraceGroups,
       otherTraces,
@@ -180,9 +182,7 @@ export class TraceProcessorService {
 
     const processedConversationGroups =
       conversationGroups.map(group =>
-        this.filterHistoricalConversationTraces(
-          this.processGroupedMutationTraces(group),
-        ),
+        this.processGroupedMutationTraces(group),
       );
 
     const processedConversationTraces =
@@ -1415,65 +1415,11 @@ export class TraceProcessorService {
     );
   }
 
-  private keepLongestMutationMessages(
-    traces: Trace[],
-  ): Trace[] {
-    const results: Trace[] = [];
-
-    for (const trace of traces) {
-      const message = trace.message;
-
-      if (message === undefined) {
-        continue;
-      }
-
-      let shouldAdd = true;
-
-      for (let i = results.length - 1; i >= 0; i--) {
-        const existing = results[i];
-        const existingMessage = existing.message;
-
-        if (existingMessage === undefined) {
-          continue;
-        }
-
-        // Different messages should not be merged.
-        if (
-          trace.messageId !== undefined &&
-          existing.messageId !== undefined &&
-          trace.messageId !== existing.messageId
-        ) {
-          continue;
-        }
-
-        // Current is a longer version.
-        if (message.startsWith(existingMessage)) {
-          results.splice(i, 1);
-          continue;
-        }
-
-        // Existing is already a longer version.
-        if (existingMessage.startsWith(message)) {
-          shouldAdd = false;
-          break;
-        }
-      }
-
-      if (shouldAdd) {
-        results.push(trace);
-      }
-    }
-
-    return results;
-  }
-
-  private filterMutationTraces(
+  private filterStreamingMutations(
     traces: Trace[],
   ): Trace[] {
     const filtered: Trace[] = [];
-
-    let lastMutation: Trace | undefined;
-    let lastMutationIndex: number | undefined;
+    let lastMutationIndex = -1;
 
     for (const trace of traces) {
       if (trace.eventType !== "mutation") {
@@ -1485,41 +1431,35 @@ export class TraceProcessorService {
         continue;
       }
 
+      const last =
+        lastMutationIndex >= 0
+          ? filtered[lastMutationIndex]
+          : undefined;
+
       if (
-        lastMutation &&
-        lastMutationIndex !== undefined &&
-        lastMutation.author === trace.author &&
-        lastMutation.tabId === trace.tabId
+        last?.message !== undefined &&
+        last.author === trace.author &&
+        last.tabId === trace.tabId
       ) {
         const sameMessage =
-          trace.messageId !== undefined &&
-          lastMutation.messageId !== undefined
-            ? trace.messageId === lastMutation.messageId
+          last.messageId !== undefined &&
+          trace.messageId !== undefined
+            ? last.messageId === trace.messageId
             : this.hasMatchingOneThirdPrefix(
+                last.message,
                 trace.message,
-                lastMutation.message!,
               );
 
         if (sameMessage) {
-          const previousMessage = lastMutation.message!;
-          const currentMessage = trace.message;
-
-          if (currentMessage.includes(previousMessage)) {
-            // Keep the longer current message.
-            filtered.splice(lastMutationIndex, 1);
-            lastMutation = undefined;
-            lastMutationIndex = undefined;
-          } else if (previousMessage.includes(currentMessage)) {
-            // Keep the longer previous message.
-            continue;
+          if (trace.message.length >= last.message.length) {
+            filtered[lastMutationIndex] = trace;
           }
+          continue;
         }
       }
 
+      lastMutationIndex = filtered.length;
       filtered.push(trace);
-
-      lastMutation = trace;
-      lastMutationIndex = filtered.length - 1;
     }
 
     return filtered;
@@ -1643,10 +1583,9 @@ export class TraceProcessorService {
     traces: Trace[],
   ): Trace[] {
     const filteredTraces =
-      this.filterMutationTraces(traces);
+      this.filterStreamingMutations(traces);
 
     const turns: ConversationTurn[] = [];
-    const allAIReplys: Trace[] = [];
 
     let index = 0;
 
@@ -1675,121 +1614,110 @@ export class TraceProcessorService {
             continue;
           }
 
-          if (
-            nextTrace.author === "human" ||
-            nextTrace.author === undefined
-          ) {
+          if (nextTrace.author !== "AI") {
             break;
           }
 
-          if (nextTrace.author === "AI") {
-            turn.aiReplys.push(nextTrace);
-          }
-
+          turn.aiReplys.push(nextTrace);
           nextIndex++;
         }
 
-        if (turn.aiReplys.length > 0) {
-          turn.aiReplys =
-            this.keepLongestMutationMessages(
-              turn.aiReplys,
-            );
-        }
-
         turns.push(turn);
-
-        allAIReplys.push(...turn.aiReplys);
-        // Continue from where we stopped collecting.
         index = nextIndex;
         continue;
       }
 
-      if (trace.author === "AI") {
-        index++;
-        continue;
-      }
-
-      if (trace.author === undefined) {
-        const message = trace.message;
-
-        if (message === undefined) {
-          index++;
-          continue;
-        }
-
-        const matchesUserAsk =
-          turns.some(
-            turn =>
-              turn.userAsk?.message === message,
-          );
-
-        if (matchesUserAsk) {
-          index++;
-          continue;
-        }
-
-        const turn: ConversationTurn = {
-          aiReplys: [trace, ],
-        };
-
-        turns.push(turn);
-
-        allAIReplys.push(...turn.aiReplys);
-
-        index++;
-        continue;
-      }
+      // Unpaired AI or unknown mutation
+      turns.push({
+        aiReplys: [trace],
+      });
 
       index++;
     }
 
-    const finalAIReplys =
-      this.keepLongestMutationMessages(
-        allAIReplys,
-      );
+    const threshold = 2;
 
-    const keptSourceSequences =
-      new Set<number>();
+    const getTimestamp = (
+        turn: ConversationTurn,
+      ): number | undefined =>
+        turn.userAsk?.timestamp ??
+        turn.aiReplys.at(-1)?.timestamp;
 
-    for (const turn of turns) {
-      if (
-        turn.userAsk &&
-        turn.aiReplys.length > 0
-      ) {
-        const allRepliesKept =
-          turn.aiReplys.every(
-            reply =>
-              finalAIReplys.some(
-                finalReply =>
-                  finalReply.sourceSequence ===
-                  reply.sourceSequence,
-              ),
-          );
+    const filteredTurns: ConversationTurn[] = [];
 
-        let shouldKeep = allRepliesKept;
+    for (let i = 0; i < turns.length; i++) {
+      const currentTurn = turns[i];
+      const nextTurn = turns[i + 1];
 
-        if (shouldKeep) {
-          keptSourceSequences.add(
-            turn.userAsk.sourceSequence!,
-          );
+      if (nextTurn) {
+        const currentTimestamp =
+          getTimestamp(currentTurn);
+
+        const nextTimestamp =
+          getTimestamp(nextTurn);
+
+        if (
+          currentTimestamp !== undefined &&
+          nextTimestamp !== undefined
+        ) {
+          const timeDiff =
+            nextTimestamp - currentTimestamp;
+
+          if (
+            timeDiff >= 0 &&
+            timeDiff <= threshold
+          ) {
+            continue;
+          }
         }
       }
-    }
 
-    for (const turn of turns) {
-      const userAskSequence =
-        turn.userAsk?.sourceSequence;
+      const queryTimestamp =
+        currentTurn.userAsk?.timestamp;
+
+      const responseTimestamp =
+        currentTurn.aiReplys.at(-1)?.timestamp;
 
       if (
-        userAskSequence !== undefined &&
-        keptSourceSequences.has(userAskSequence)
+        queryTimestamp !== undefined &&
+        responseTimestamp !== undefined
       ) {
-        for (const reply of turn.aiReplys) {
-          if (reply.sourceSequence !== undefined) {
-            keptSourceSequences.add(
-              reply.sourceSequence,
-            );
-          }
+        const timeDiff =
+          responseTimestamp - queryTimestamp;
+
+        if (
+          timeDiff >= 0 &&
+          timeDiff <= threshold
+        ) {
+          continue;
+        }
+      }
+
+      // 3. Filter empty user queries.
+      if (
+        !currentTurn.userAsk?.message?.trim()||
+          currentTurn.aiReplys.length === 0
+        ) {
+        continue;
+      }
+
+      filteredTurns.push(currentTurn);
+    }
+
+    const keptSourceSequences = new Set<number>();
+
+    for (const turn of filteredTurns) {
+      if (turn.userAsk?.sourceSequence !== undefined) {
+        keptSourceSequences.add(
+          turn.userAsk.sourceSequence,
+        );
+      }
+
+      for (const reply of turn.aiReplys) {
+        if (reply.sourceSequence !== undefined) {
+          keptSourceSequences.add(
+            reply.sourceSequence,
+          );
         }
       }
     }
@@ -1797,15 +1725,13 @@ export class TraceProcessorService {
     const result: Trace[] = [];
 
     for (const trace of filteredTraces) {
-      if (trace.eventType !== "mutation") {
-        result.push(trace);
-        continue;
-      }
-
       if (
-        trace.sourceSequence !== undefined &&
-        keptSourceSequences.has(
-          trace.sourceSequence,
+        trace.eventType !== "mutation" ||
+        (
+          trace.sourceSequence !== undefined &&
+          keptSourceSequences.has(
+            trace.sourceSequence,
+          )
         )
       ) {
         result.push(trace);
