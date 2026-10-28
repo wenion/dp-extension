@@ -44,133 +44,103 @@ function getChatGPTMessageId(
   );
 }
 
-export function chatgptMutationHandler(
-  node: HTMLElement
-): Trace {
-  const data = {} as Trace;
-
-  const searchUnitKey =
-    node.getAttribute(
-      "data-chatgpt-search-unit-key",
-    );
-
-  const messageRole =
-    node.getAttribute(
-      "data-message-role",
-    );
-
-  data.eventType = "mutation";
-  data.tag = node.tagName;
-  data.message = node.innerText;
-  data.timestamp = Date.now();
-
-  data.author = node.matches(
-    CHATGPT_SELECTORS.human,
-  )
-    ? "human"
-    : node.matches(CHATGPT_SELECTORS.ai)
-      ? "AI"
-      : "unknown";
-
-  data.messageId = getChatGPTMessageId(node);
-
-  data.eventId =
-    searchUnitKey ??
-    undefined;
-
-  data.name =
-    searchUnitKey ??
-    messageRole ??
-    "";
-
-  return data;
-}
-
 export function createChatGPTMutationListener(
-  emit: (node: HTMLElement) => void
+  emit: (trace: Trace) => void
 ): MutationCallback {
-  const messageCache =
-    new WeakMap<HTMLElement, string>();
-
-  const findMessages = (
+  const process = (
     node: Node,
-  ): HTMLElement[] => {
+    timestamp: number,
+    type: string,
+  ) => {
     const el =
       node instanceof HTMLElement
         ? node
         : node.parentElement;
 
-    if (!el) return [];
+    if (!el) return;
 
-    const messages = new Set<HTMLElement>();
-
-    const closest = el.closest<HTMLElement>(
+    const messageNode = el.closest<HTMLElement>(
       CHATGPT_SELECTORS.message,
     );
 
-    if (closest) {
-      messages.add(closest);
-    }
+    if (!messageNode) return;
 
-    if (el.matches(CHATGPT_SELECTORS.message)) {
-      messages.add(el);
-    }
+    const message = messageNode.innerText;
 
-    el.querySelectorAll<HTMLElement>(
-      CHATGPT_SELECTORS.message,
-    ).forEach(message => {
-      messages.add(message);
-    });
+    if (!message?.trim()) return;
 
-    return Array.from(messages);
-  };
-
-  const process = (node: Node) => {
-    const messages = findMessages(node);
-
-    for (const message of messages) {
-      const currentText = message.innerText;
-
-      const currentState = JSON.stringify([
-        currentText,
-        getChatGPTMessageId(message),
-      ]);
-
-      if (
-        messageCache.get(message) ===
-        currentState
-      ) {
-        continue;
-      }
-
-      messageCache.set(
-        message,
-        currentState,
+    const searchUnitKey =
+      messageNode.getAttribute(
+        "data-chatgpt-search-unit-key",
       );
 
-      emit(message);
-    }
+    const author = messageNode.matches(
+      CHATGPT_SELECTORS.human,
+    )
+      ? "human"
+      : messageNode.matches(CHATGPT_SELECTORS.ai)
+        ? "AI"
+        : "unknown";
+
+    const data = {
+      eventType: "mutation",
+      tag: messageNode.tagName,
+      message,
+      timestamp,
+      author,
+      messageId: getChatGPTMessageId(messageNode),
+      eventId: searchUnitKey ?? undefined,
+      elementType: type,
+      name:
+        author === "human"
+          ? "chatgpt-user"
+          : author === "AI"
+            ? "chatgpt-assistant"
+            : "chatgpt-unknown",
+    } as Trace;
+
+    emit(data);
   };
 
   return (
     mutationList: MutationRecord[],
     _observer: MutationObserver
   ) => {
-    for (const mutation of mutationList) {
-      if (
-        mutation.type === "characterData" ||
-        mutation.type === "attributes"
-      ) {
-        process(mutation.target);
+    const timestamp = Date.now();
+    const elements = new Map<HTMLElement, string>();
+
+    const collect = (
+      node: Node,
+      type: string,
+    ) => {
+      const el =
+        node instanceof HTMLElement
+          ? node
+          : node.parentElement;
+
+      if (!el) return;
+
+      const messageNode = el.closest<HTMLElement>(
+        CHATGPT_SELECTORS.message,
+      );
+
+      if (messageNode) {
+        elements.set(messageNode, type);
       }
+    };
+
+    for (const mutation of mutationList) {
+      collect(mutation.target, mutation.type);
 
       if (mutation.type === "childList") {
-        process(mutation.target);
-
-        mutation.addedNodes.forEach(
-          process,
-        );
+        mutation.addedNodes.forEach(node => {
+          collect(node, "addedNode");
+        });
       }
+    }
+
+    for (const [messageNode, type] of elements) {
+      process(messageNode, timestamp, type);
     }
   }
 };

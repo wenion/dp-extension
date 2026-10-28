@@ -14,9 +14,18 @@ type GroupedTraces = {
   otherTraces: Trace[];
 };
 
+type MutationTrace = Trace & {
+  batch: boolean;
+};
+
 interface ConversationTurn {
-  userAsk?: Trace;
-  aiReplys: Trace[];
+  userAsk: MutationTrace;
+  aiReplies: MutationTrace[];
+};
+
+type StreamingSegment = {
+  start: MutationTrace;
+  end: MutationTrace;
 };
 
 export class TraceProcessorService {
@@ -1387,168 +1396,30 @@ export class TraceProcessorService {
     return results;
   }
 
-  private hasMatchingOneThirdPrefix(
-    firstMessage: string,
-    secondMessage: string,
+  private isStreamingUpdate(
+    previous: Trace,
+    current: Trace,
   ): boolean {
-    const shorterLength = Math.min(
-      firstMessage.length,
-      secondMessage.length,
-    );
+    const a = previous.message;
+    const b = current.message;
 
-    const longerLength = Math.max(
-      firstMessage.length,
-      secondMessage.length,
-    );
+    if (
+      a === undefined ||
+      b === undefined ||
+      a === b ||
+      b.length < a.length
+    ) {
+      return false;
+    }
 
     const compareLength = Math.min(
-      shorterLength,
-      Math.max(
-        10,
-        Math.ceil(longerLength / 3),
-      ),
+      a.length,
+      Math.max(10, Math.ceil(b.length / 3)),
     );
 
     return (
-      firstMessage.slice(0, compareLength) ===
-      secondMessage.slice(0, compareLength)
-    );
-  }
-
-  private filterStreamingMutations(
-    traces: Trace[],
-  ): Trace[] {
-    const filtered: Trace[] = [];
-    let lastMutationIndex = -1;
-
-    for (const trace of traces) {
-      if (trace.eventType !== "mutation") {
-        filtered.push(trace);
-        continue;
-      }
-
-      if (trace.message === undefined) {
-        continue;
-      }
-
-      const last =
-        lastMutationIndex >= 0
-          ? filtered[lastMutationIndex]
-          : undefined;
-
-      if (
-        last?.message !== undefined &&
-        last.author === trace.author &&
-        last.tabId === trace.tabId
-      ) {
-        const sameMessage =
-          last.messageId !== undefined &&
-          trace.messageId !== undefined
-            ? last.messageId === trace.messageId
-            : this.hasMatchingOneThirdPrefix(
-                last.message,
-                trace.message,
-              );
-
-        if (sameMessage) {
-          if (trace.message.length >= last.message.length) {
-            filtered[lastMutationIndex] = trace;
-          }
-          continue;
-        }
-      }
-
-      lastMutationIndex = filtered.length;
-      filtered.push(trace);
-    }
-
-    return filtered;
-  }
-
-  private filterHistoricalConversationTraces(
-    traces: Trace[],
-    threshold = 3,
-    minPairs = 2,
-  ): Trace[] {
-    const mutations = traces.filter(
-      trace =>
-        trace.eventType === "mutation" &&
-        (trace.author === "human" ||
-          trace.author === "AI"),
-    );
-
-    const historicalSequences = new Set<number>();
-
-    let batch: Trace[] = [];
-    let previousResponse: Trace | undefined;
-
-    const flushBatch = () => {
-      if (batch.length >= minPairs * 2) {
-        for (const trace of batch) {
-          if (trace.sourceSequence !== undefined) {
-            historicalSequences.add(
-              trace.sourceSequence,
-            );
-          }
-        }
-      }
-
-      batch = [];
-      previousResponse = undefined;
-    };
-
-    for (let i = 0; i < mutations.length - 1;) {
-      const query = mutations[i];
-      const response = mutations[i + 1];
-
-      if (
-        query.author !== "human" ||
-        response.author !== "AI"
-      ) {
-        flushBatch();
-        i++;
-        continue;
-      }
-
-      const withinTurn =
-        response.timestamp - query.timestamp;
-
-      const betweenTurns = previousResponse
-        ? query.timestamp - previousResponse.timestamp
-        : 0;
-
-      const validWithinTurn =
-        withinTurn >= 0 &&
-        withinTurn <= threshold;
-
-      const validBetweenTurns =
-        betweenTurns >= 0 &&
-        betweenTurns <= threshold;
-
-      if (!validWithinTurn || !validBetweenTurns) {
-        flushBatch();
-
-        // Current pair may start a new historical batch.
-        if (validWithinTurn) {
-          batch.push(query, response);
-          previousResponse = response;
-        }
-      } else {
-        batch.push(query, response);
-        previousResponse = response;
-      }
-
-      i += 2;
-    }
-
-    flushBatch();
-
-    return traces.filter(
-      trace =>
-        trace.sourceSequence === undefined ||
-        !historicalSequences.has(
-          trace.sourceSequence,
-        ),
+      a.slice(0, compareLength) ===
+      b.slice(0, compareLength)
     );
   }
 
@@ -1579,166 +1450,305 @@ export class TraceProcessorService {
     return [...traceGroups.values()];
   }
 
+  /**
+   * Filters timestamp-grouped mutations to remove likely batch-rendered messages.
+   *
+   * Rules:
+   * 1. Keep groups containing only one trace.
+   * 2. Discard groups where all traces have the same author.
+   * 3. For mixed-author groups, find the last human trace:
+   *    - No following traces: keep the human trace.
+   *    - Exactly one following AI trace: keep both.
+   *    - Multiple following traces: discard the entire group.
+   *
+   * Preserves the original order of retained traces.
+   */
+  private filterTimestampMutationGroups(
+    groups: Map<number, MutationTrace[]>,
+  ): MutationTrace[] {
+    const filtered: MutationTrace[] = [];
+
+    for (const group of groups.values()) {
+      if (group.length === 1) {
+        filtered.push(group[0]);
+        continue;
+      }
+
+      const allSameAuthor = group.every(
+        trace => trace.author === group[0].author,
+      );
+
+      if (allSameAuthor) {
+        continue;
+      }
+
+      const lastHumanIndex = group.findLastIndex(
+        trace => trace.author === "human",
+      );
+
+      if (lastHumanIndex === -1) {
+        continue;
+      }
+
+      const followingTraces = group.slice(
+        lastHumanIndex + 1,
+      );
+
+      if (followingTraces.length > 1) {
+        continue;
+      }
+
+      filtered.push(group[lastHumanIndex]);
+
+      if (
+        followingTraces.length === 1 &&
+        followingTraces[0].author === "AI"
+      ) {
+        filtered.push(followingTraces[0]);
+      }
+    }
+
+    return filtered;
+  }
+
+  /**
+   * Builds conversation turns from timestamp-filtered mutations.
+   *
+   * Rules:
+   * 1. Each human trace starts a new conversation turn.
+   * 2. Subsequent AI traces are added to the current turn
+   *    until another human trace appears.
+   * 3. AI traces appearing before the first human are discarded.
+   * 4. Every turn must have a userAsk, while aiReplies
+   *    may contain zero, one, or multiple traces.
+   *
+   * Preserves the original trace order.
+   */
+  private buildConversationTurns(
+    traces: MutationTrace[],
+  ): ConversationTurn[] {
+    const turns: ConversationTurn[] = [];
+
+    let currentTurn: ConversationTurn | undefined;
+
+    for (const trace of traces) {
+      if (trace.author === "human") {
+        currentTurn = {
+          userAsk: trace,
+          aiReplies: [],
+        };
+
+        turns.push(currentTurn);
+        continue;
+      }
+
+      if (trace.author === "AI" && currentTurn) {
+        currentTurn.aiReplies.push(trace);
+      }
+    }
+
+    return turns;
+  }
+
+  private findStreamingSegments(
+    replies: MutationTrace[],
+  ): StreamingSegment[] {
+    const removeConsecutiveDuplicates = (
+      replies: MutationTrace[],
+    ): void => {
+      for (let i = replies.length - 1; i > 0; i--) {
+        if (replies[i].message === replies[i - 1].message) {
+          replies.splice(i, 1);
+        }
+      }
+    }
+
+    const detectStreamingSegments = (
+      replies: MutationTrace[],
+    ): StreamingSegment[] => {
+      const segments: StreamingSegment[] = [];
+
+      let i = 0;
+
+      while (i < replies.length - 1) {
+        const start = i;
+        let end = i;
+
+        while (
+          end + 1 < replies.length &&
+          this.isStreamingUpdate(
+            replies[end],
+            replies[end + 1],
+          )
+        ) {
+          end++;
+        }
+
+        if (end > start) {
+          segments.push({
+            start: replies[start],
+            end: replies[end],
+          });
+
+          i = end + 1;
+        } else {
+          i++;
+        }
+      }
+
+      return segments;
+    }
+
+    // 1. Not enough replies to detect streaming.
+    if (replies.length <= 1) {
+      return [];
+    }
+
+    // 2. Create a copy and remove consecutive duplicates.
+    const deduplicated = [...replies];
+    removeConsecutiveDuplicates(deduplicated);
+
+    // 3. Find streaming segments.
+    return detectStreamingSegments(deduplicated);
+  }
+
   private processGroupedMutationTraces(
     traces: Trace[],
   ): Trace[] {
-    const filteredTraces =
-      this.filterStreamingMutations(traces);
+    const timestampMutationGroups =
+      new Map<number, MutationTrace[]>();
 
-    const turns: ConversationTurn[] = [];
+    const nonMutationTraces: Trace[] = [];
 
-    let index = 0;
-
-    while (index < filteredTraces.length) {
-      const trace = filteredTraces[index];
-
+    // 1. Group mutation traces by timestamp.
+    for (const trace of traces) {
       if (trace.eventType !== "mutation") {
-        index++;
+        nonMutationTraces.push(trace);
         continue;
       }
 
-      if (trace.author === "human") {
-        const turn: ConversationTurn = {
-          userAsk: trace,
-          aiReplys: [],
-        };
+      const group = timestampMutationGroups.get(
+        trace.timestamp,
+      );
 
-        let nextIndex = index + 1;
+      const mutationTrace: MutationTrace = {
+        ...trace,
+        batch: false,
+      };
 
-        while (nextIndex < filteredTraces.length) {
-          const nextTrace =
-            filteredTraces[nextIndex];
-
-          if (nextTrace.eventType !== "mutation") {
-            nextIndex++;
-            continue;
-          }
-
-          if (nextTrace.author !== "AI") {
-            break;
-          }
-
-          turn.aiReplys.push(nextTrace);
-          nextIndex++;
-        }
-
-        turns.push(turn);
-        index = nextIndex;
-        continue;
-      }
-
-      // Unpaired AI or unknown mutation
-      turns.push({
-        aiReplys: [trace],
-      });
-
-      index++;
-    }
-
-    const threshold = 2;
-
-    const getTimestamp = (
-        turn: ConversationTurn,
-      ): number | undefined =>
-        turn.userAsk?.timestamp ??
-        turn.aiReplys.at(-1)?.timestamp;
-
-    const filteredTurns: ConversationTurn[] = [];
-
-    for (let i = 0; i < turns.length; i++) {
-      const currentTurn = turns[i];
-      const nextTurn = turns[i + 1];
-
-      if (nextTurn) {
-        const currentTimestamp =
-          getTimestamp(currentTurn);
-
-        const nextTimestamp =
-          getTimestamp(nextTurn);
-
-        if (
-          currentTimestamp !== undefined &&
-          nextTimestamp !== undefined
-        ) {
-          const timeDiff =
-            nextTimestamp - currentTimestamp;
-
-          if (
-            timeDiff >= 0 &&
-            timeDiff <= threshold
-          ) {
-            continue;
-          }
-        }
-      }
-
-      const queryTimestamp =
-        currentTurn.userAsk?.timestamp;
-
-      const responseTimestamp =
-        currentTurn.aiReplys.at(-1)?.timestamp;
-
-      if (
-        queryTimestamp !== undefined &&
-        responseTimestamp !== undefined
-      ) {
-        const timeDiff =
-          responseTimestamp - queryTimestamp;
-
-        if (
-          timeDiff >= 0 &&
-          timeDiff <= threshold
-        ) {
-          continue;
-        }
-      }
-
-      // 3. Filter empty user queries.
-      if (
-        !currentTurn.userAsk?.message?.trim()||
-          currentTurn.aiReplys.length === 0
-        ) {
-        continue;
-      }
-
-      filteredTurns.push(currentTurn);
-    }
-
-    const keptSourceSequences = new Set<number>();
-
-    for (const turn of filteredTurns) {
-      if (turn.userAsk?.sourceSequence !== undefined) {
-        keptSourceSequences.add(
-          turn.userAsk.sourceSequence,
+      if (group) {
+        group.push(mutationTrace);
+      } else {
+        timestampMutationGroups.set(
+          trace.timestamp,
+          [mutationTrace],
         );
       }
+    }
 
-      for (const reply of turn.aiReplys) {
-        if (reply.sourceSequence !== undefined) {
-          keptSourceSequences.add(
-            reply.sourceSequence,
-          );
+    // 2. Mark traces belonging to timestamp batches.
+    for (const group of timestampMutationGroups.values()) {
+      const isBatch = group.length > 1;
+
+      for (const trace of group) {
+        trace.batch = isBatch;
+      }
+    }
+
+    // 3. Filter timestamp groups.
+    const timestampFilteredMutations =
+      this.filterTimestampMutationGroups(
+        timestampMutationGroups,
+      );
+
+    // 4. Build conversation turns.
+    const conversationTurns =
+      this.buildConversationTurns(
+        timestampFilteredMutations,
+      );
+
+    // 5. Collect all AI mutations.
+    const allAIMutations = timestampFilteredMutations.filter(
+      trace => trace.author === "AI",
+    );
+
+    const isHistoricalDuplicate = (
+      start: MutationTrace,
+      end: MutationTrace,
+    ): boolean => {
+      const startIndex =
+        allAIMutations.indexOf(start);
+
+      if (startIndex === -1) {
+        return false;
+      }
+
+      for (let i = startIndex - 1; i >= 0; i--) {
+        if (
+          allAIMutations[i].message === end.message
+        ) {
+          return true;
         }
       }
-    }
 
-    const result: Trace[] = [];
+      return false;
+    };
 
-    for (const trace of filteredTraces) {
-      if (
-        trace.eventType !== "mutation" ||
-        (
-          trace.sourceSequence !== undefined &&
-          keptSourceSequences.has(
-            trace.sourceSequence,
-          )
-        )
-      ) {
-        result.push(trace);
+    for (const turn of conversationTurns) {
+      const streamingSegments =
+        this.findStreamingSegments(turn.aiReplies);
+
+      // Case 1: Exactly one streaming segment.
+      if (streamingSegments.length === 1) {
+        turn.aiReplies = [streamingSegments[0].end];
+        continue;
       }
+
+      // Case 2: Multiple streaming segments.
+      if (streamingSegments.length > 1) {
+        turn.aiReplies = streamingSegments
+          .filter(
+            segment =>
+              !isHistoricalDuplicate(
+                segment.start,
+                segment.end,
+              ),
+          )
+          .map(segment => segment.end);
+        continue;
+      }
+
+      // Case 3: No streaming segments.
+      turn.aiReplies = turn.aiReplies.filter(
+        reply =>
+          !reply.batch &&
+          !isHistoricalDuplicate(reply, reply),
+      );
     }
 
-    return result;
+    // 6. Flatten conversation turns into traces.
+    const validatedMutationTraces: Trace[] =
+      conversationTurns.flatMap(turn =>
+        turn.aiReplies.length === 0
+          ? []
+          : [turn.userAsk, ...turn.aiReplies]
+      );
+
+    // 7. Merge with non-mutation traces.
+    const mergedTraces: Trace[] = [
+      ...nonMutationTraces,
+      ...validatedMutationTraces,
+    ];
+
+    // 8. Sort by sourceSequence in ascending order.
+    mergedTraces.sort(
+      (a, b) =>
+        a.timestamp - b.timestamp ||
+        (a.sourceSequence ?? Infinity) -
+          (b.sourceSequence ?? Infinity),
+    );
+
+    return mergedTraces;
   }
 
   private processPointerDownEvents(
