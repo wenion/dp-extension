@@ -53,7 +53,30 @@ export const CLAUDE_MUTATION_CONFIG = {
   },
 } as const satisfies MutationConfig;
 
+export const GEMINI_MUTATION_CONFIG = {
+  selectors: {
+    human: [
+      "user-query",
+    ],
+
+    ai: [
+      "model-response",
+    ],
+
+    messageId: [
+      ".query-content[id]",
+      "message-content[id]",
+    ],
+
+    eventId: [
+      ".query-content[id]",
+      "message-content[id]",
+    ],
+  },
+} as const satisfies MutationConfig;
+
 export const DEFAULT_MUTATION_CONFIGS = {
   chatgpt: CHATGPT_MUTATION_CONFIG,
   claude: CLAUDE_MUTATION_CONFIG,
+  gemini: GEMINI_MUTATION_CONFIG,
 } satisfies MutationConfigs;

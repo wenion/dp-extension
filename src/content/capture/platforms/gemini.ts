@@ -1,18 +1,18 @@
 import { sendUserTrace } from "../../message/backgroundClient";
 
+import { ListenerGroup } from "../listener/ListenerGroup";
+import { mountCommonListeners } from "./common";
+import { observe } from "../listener/observe";
 import {
-  geminiMutationHandler,
   createGeminiMutationListener,
 } from "../handlers/mutation/gemini";
-import { ListenerGroup } from "../listener/ListenerGroup";
-import { observe } from "../listener/observe";
-import { mountCommonListeners } from "./common";
 
-import type { MutationConfig } from "@/shared/mutation-config";
+import type {
+  MutationConfig,
+} from "@/shared/mutation-config";
 
 import type { Overlay } from "../../overlay/Overlay";
 import type { Dispose } from "../types";
-
 
 const geminiMutationConfig: MutationObserverInit = {
   childList: true,
@@ -29,34 +29,34 @@ export const geminiPlatform = {
   ): Dispose {
     const group = new ListenerGroup();
 
-    // common listeners
     group.add(
       mountCommonListeners(overlay),
     );
 
-    group.add(
-      observe(
-        document.body,
-        geminiMutationConfig,
-        createGeminiMutationListener(
-          async node => {
-            try {
-              await sendUserTrace(
-                geminiMutationHandler(node),
-              );
-            } catch (error) {
-              if (!(error instanceof Error)) {
-                throw error;
-              }
+    if (config) {
+      group.add(
+        observe(
+          document.body,
+          geminiMutationConfig,
+          createGeminiMutationListener(
+            config,
+            async trace => {
+              try {
+                await sendUserTrace(trace);
+              } catch (error) {
+                if (!(error instanceof Error)) {
+                  throw error;
+                }
 
-              overlay?.show({
-                notice: `${error.message} Please reload the page.`,
-              });
-            }
-          },
+                overlay?.show({
+                  notice: `${error.message} Please reload the page.`,
+                });
+              }
+            },
+          ),
         ),
-      ),
-    );
+      );
+    }
 
     return () => group.dispose();
   },

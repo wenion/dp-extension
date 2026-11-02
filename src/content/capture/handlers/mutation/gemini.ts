@@ -1,144 +1,151 @@
-import type { Trace } from "@/shared/types";
+import type {
+  MutationConfig,
+} from "@/shared/mutation-config";
 
-export const GEMINI_SELECTORS = {
-  human: "user-query",
-  ai: "model-response",
-  message: "user-query, model-response",
-} as const;
+import type {
+  Trace,
+} from "@/shared/types";
 
-function getGeminiMessageId(
+function getAttributeBySelectors(
   node: HTMLElement,
+  selectors: readonly string[],
 ): string | undefined {
-  const child = node.matches(
-    GEMINI_SELECTORS.human,
-  )
-    ? node.querySelector<HTMLElement>(
-        '[class*="query-content"]',
-      )
-    : node.querySelector<HTMLElement>(
-        "message-content",
-      );
+  for (const selector of selectors) {
+    const element = node.matches(selector)
+      ? node
+      : node.querySelector<HTMLElement>(selector);
 
-  return child?.getAttribute("id") || undefined;
-}
+    const value = element?.getAttribute("id")?.trim();
 
-export function geminiMutationHandler(
-  node: HTMLElement,
-): Trace {
-  const data = {} as Trace;
+    if (value) {
+      return value;
+    }
+  }
 
-  data.eventType = "mutation";
-  data.url = window.location.href;
-  data.tag = node.tagName;
-  data.message = node.innerText;
-  data.timestamp = Date.now();
-
-  data.author = node.matches(
-    GEMINI_SELECTORS.human,
-  )
-    ? "human"
-    : node.matches(GEMINI_SELECTORS.ai)
-      ? "AI"
-      : "unknown";
-
-  const parent = node.closest<HTMLElement>(
-    'div[class*="conversation-container"]',
-  );
-
-  data.sessionId =
-    parent?.getAttribute("id") ||
-    data.timestamp.toString();
-
-  data.name = getGeminiMessageId(node) ?? "";
-
-  return data;
+  return undefined;
 }
 
 export function createGeminiMutationListener(
-  emit: (node: HTMLElement) => void,
+  config: MutationConfig,
+  emit: (trace: Trace) => void,
 ): MutationCallback {
-  const messageCache =
-    new WeakMap<HTMLElement, string>();
+  const { selectors } = config;
 
-  const findMessages = (
-    node: Node,
-  ): HTMLElement[] => {
-    const el =
-      node instanceof HTMLElement
-        ? node
-        : node.parentElement;
-
-    if (!el) return [];
-
-    const messages = new Set<HTMLElement>();
-
-    const closest = el.closest<HTMLElement>(
-      GEMINI_SELECTORS.message,
-    );
-
-    if (closest) {
-      messages.add(closest);
-    }
-
-    if (el.matches(GEMINI_SELECTORS.message)) {
-      messages.add(el);
-    }
-
-    el.querySelectorAll<HTMLElement>(
-      GEMINI_SELECTORS.message,
-    ).forEach(message => {
-      messages.add(message);
-    });
-
-    return Array.from(messages);
+  const messageSelectors = {
+    human: selectors.human.join(", "),
+    ai: selectors.ai.join(", "),
+    message: [
+      ...selectors.human,
+      ...selectors.ai,
+    ].join(", "),
   };
 
-  const process = (node: Node) => {
-    const messages = findMessages(node);
+  const process = (
+    messageNode: HTMLElement,
+    timestamp: number,
+    type: string,
+  ) => {
+    const message = messageNode.innerText;
 
-    for (const message of messages) {
-      const currentText = message.innerText;
+    if (!message?.trim()) return;
 
-      const currentState = JSON.stringify([
-        currentText,
-        getGeminiMessageId(message),
-      ]);
+    const author = messageNode.matches(
+      messageSelectors.human,
+    )
+      ? "human"
+      : messageNode.matches(messageSelectors.ai)
+        ? "AI"
+        : "unknown";
 
-      if (
-        messageCache.get(message) ===
-        currentState
-      ) {
-        continue;
-      }
+    const parent = messageNode.closest<HTMLElement>(
+      'div[class*="conversation-container"]',
+    );
 
-      messageCache.set(
-        message,
-        currentState,
-      );
+    const data = {
+      eventType: "mutation",
+      url: window.location.href,
+      tag: messageNode.tagName,
+      message,
+      timestamp,
+      author,
+      sessionId:
+        parent?.getAttribute("id") ??
+        timestamp.toString(),
+      messageId: getAttributeBySelectors(
+        messageNode,
+        selectors.messageId,
+      ),
+      eventId: getAttributeBySelectors(
+        messageNode,
+        selectors.eventId,
+      ),
+      elementType: type,
+      name:
+        author === "human"
+          ? "gemini-user"
+          : author === "AI"
+            ? "gemini-assistant"
+            : "gemini-unknown",
+    } as Trace;
 
-      emit(message);
-    }
+    emit(data);
   };
 
   return (
     mutationList: MutationRecord[],
     _observer: MutationObserver,
   ) => {
-    for (const mutation of mutationList) {
-      if (
-        mutation.type === "characterData" ||
-        mutation.type === "attributes"
-      ) {
-        process(mutation.target);
+    const timestamp = Date.now();
+
+    const elements = new Map<
+      HTMLElement,
+      string
+    >();
+
+    const collect = (
+      node: Node,
+      type: string,
+    ) => {
+      const el =
+        node instanceof HTMLElement
+          ? node
+          : node.parentElement;
+
+      if (!el) return;
+
+      // Find the closest message container.
+      const messageNode = el.closest<HTMLElement>(
+        messageSelectors.message,
+      );
+
+      if (messageNode) {
+        elements.set(messageNode, type);
       }
+
+      // Find message containers inside the node.
+      if (node instanceof HTMLElement) {
+        node
+          .querySelectorAll<HTMLElement>(
+            messageSelectors.message,
+          )
+          .forEach(message => {
+            elements.set(message, type);
+          });
+      }
+    };
+
+    for (const mutation of mutationList) {
+      collect(mutation.target, mutation.type);
 
       if (mutation.type === "childList") {
-        process(mutation.target);
-
-        mutation.addedNodes.forEach(
-          process,
-        );
+        mutation.addedNodes.forEach(node => {
+          collect(node, "addedNode");
+        });
       }
+    }
+
+    for (const [messageNode, type] of elements) {
+      process(messageNode, timestamp, type);
     }
   };
 }
