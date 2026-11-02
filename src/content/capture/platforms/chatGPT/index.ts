@@ -8,6 +8,7 @@ import {
   createChatGPTMutationListener,
 } from "../../handlers/mutation/chatgpt";
 
+import type { MutationConfig } from "@/shared/mutation-config";
 import type { Overlay } from "../../../overlay/Overlay";
 import type { Dispose } from "../../types";
 
@@ -20,6 +21,7 @@ const chatgptMutationConfig: MutationObserverInit = {
 
 export const chatgptPlatform = {
   mount(
+    config?: MutationConfig,
     overlay?: Overlay,
   ): Dispose {
     const group = new ListenerGroup();
@@ -32,25 +34,29 @@ export const chatgptPlatform = {
     //   mountChatGPTFetch(sendUserTrace),
     // );
 
-    group.add(
-      observe(
-        document.body,
-        chatgptMutationConfig,
-        createChatGPTMutationListener(
-          async trace => {
-            try {
-              await sendUserTrace(trace);
-            } catch (error) {
-                if (!(error instanceof Error)) {
-                  throw error;
-                }
-               overlay?.show({
-                notice: `${error.message} Please reload the page.`,
-              });
-            }
-          }
-        )
-      ));
+    if (config) {
+      group.add(
+        observe(
+          document.body,
+          chatgptMutationConfig,
+          createChatGPTMutationListener(
+            config,
+            async trace => {
+              try {
+                await sendUserTrace(trace);
+              } catch (error) {
+                  if (!(error instanceof Error)) {
+                    throw error;
+                  }
+                overlay?.show({
+                  notice: `${error.message} Please reload the page.`,
+                });
+              }
+            },
+          ),
+        ),
+      );
+    }
 
     return () => group.dispose();
   },

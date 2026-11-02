@@ -1,13 +1,16 @@
-import { extractGoogleDocsId } from "@/shared/utils";
-
-import type { ContentScriptClient } from "../clients/ContentScriptClient";
-import type { AllowlistRepository } from "../repositories/AllowlistRepository";
-import type { TabsRepository } from "../repositories/TabsRepository";
+import {
+  extractGoogleDocsId,
+  isSupportedProtocol,
+} from "@/shared/utils";
 
 import type {
   RecordingScope,
   TabState,
 } from "@/shared/types";
+
+import type { ContentScriptClient } from "../clients/ContentScriptClient";
+import type { AllowlistRepository } from "../repositories/AllowlistRepository";
+import type { TabsRepository } from "../repositories/TabsRepository";
 
 export class TabsService {
   private readonly allowlistRepository: AllowlistRepository;
@@ -24,49 +27,72 @@ export class TabsService {
     this.contentScriptClient = contentScriptClient;
   }
 
-  async addTab({
-    tabId,
-    windowId,
-    url,
-    origin,
-    title,
-    recordingScope,
-    connected,
-  }: {
-    tabId: number;
-    windowId?: number;
-    url: string;
-    origin: string;
-    title?: string;
-    recordingScope: RecordingScope;
-    connected: boolean;
-  }): Promise<TabState> {
+  /**
+   * Returns whether the content script is responsive.
+   */
+  async isInjected(
+    tabId: number,
+  ): Promise<boolean> {
+    try {
+      await this.contentScriptClient.send(
+        tabId,
+        {
+          type: "PING",
+        },
+      );
+
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async initializeTab(
+    tabId: number,
+    url: string,
+    windowId?: number,
+    title?: string,
+  ): Promise<TabState> {
+    const { protocol, origin } = new URL(url);
+
+    const isSupported =
+      isSupportedProtocol(protocol);
+
+    const isAllowlisted =
+      this.isAllowlisted(origin);
+
+    const recordingScope = !isSupported
+      ? "unsupported"
+      : isAllowlisted
+        ? "recording"
+        : "not_in_scope";
+
+    const googleDocId = extractGoogleDocsId(url);
+
+    const connected = await this.isInjected(tabId);
+
     const now = Date.now();
 
-    const tabState: TabState = {
+    const tab: TabState = {
       tabId,
-      windowId,
       url,
-      origin,
+      windowId,
       title,
-      googleDocId: extractGoogleDocsId(url),
+      origin,
+      googleDocId,
       recordingScope,
       connected,
       createdAt: now,
       updatedAt: now,
-    }
+    };
 
-    return this.createTab(tabState);
+    return this.createTabState(tab);
   }
-  
-  async removeTab(
-    tab: number
-  ): Promise<boolean> {
-    const result =
-      await this.tabsRepository.removeTab(tab);
-    this.notifyTabsUpdated();
 
-    return result;
+  async removeTab(
+    tabId: number,
+  ): Promise<boolean> {
+    return this.removeTabState(tabId);
   }
 
   async removeTabs(
@@ -78,161 +104,91 @@ export class TabsService {
 
     const tabIdSet = new Set(tabIds);
 
-    const tabs = this.tabsRepository
-      .getTabs()
-      .filter(tab =>
-        !tabIdSet.has(tab.tabId),
-      );
-
-    await this.tabsRepository.setTabs(tabs);
-
-    this.notifyTabsUpdated();
-  }
-
-  async addOriginsToAllowlist(
-    origins: readonly string[],
-  ): Promise<void> {
-    if (origins.length === 0) {
-      return;
-    }
-
-    await this.allowlistRepository.addOrigins(
-      origins,
+    return this.removeMatchingTabStates(
+      tab => tabIdSet.has(tab.tabId),
     );
-
-    await this.setRecordingScopeByOrigins(
-      origins,
-      "recording",
-    );
-
-    this.notifyAllowlistUpdated();
   }
 
   async addToAllowlist(
     origin: string,
   ): Promise<void> {
-    await this.allowlistRepository.addOrigin(
-      origin,
-    );
+    await this.addAllowlistOrigin(origin);
 
     await this.setRecordingScopeByOrigins(
       [origin],
       "recording",
     );
-
-    this.notifyAllowlistUpdated();
   }
 
   async removeFromAllowlist(
     origin: string,
   ): Promise<TabState[]> {
-    await this.allowlistRepository.removeOrigin(
-      origin,
+    await this.removeAllowlistOrigin(origin);
+
+    return this.setRecordingScopeByOrigins(
+      [origin],
+      "not_in_scope",
     );
-
-    const updatedTabs =
-      await this.setRecordingScopeByOrigins(
-        [origin],
-        "not_in_scope",
-      );
-
-    this.notifyAllowlistUpdated();
-
-    return updatedTabs;
-  }
-
-  async updateTab(
-    tabId: number,
-    patch: Partial<TabState>,
-  ): Promise<TabState | undefined> {
-    const updated =
-      await this.tabsRepository.updateTab(
-        tabId,
-        tab => ({
-          ...tab,
-          ...patch,
-        })
-      );
-
-    this.notifyTabsUpdated();
-
-    return updated;
   }
 
   async setRecording(
     tabId: number,
   ): Promise<TabState | undefined> {
-    return this.updateTab(
-      tabId,
-      {
-        recordingScope: "recording",
-        updatedAt: Date.now(),
-      },
-    );
+    return this.updateTabState(tabId, {
+      recordingScope: "recording",
+    });
   }
 
   async setOutOfScope(
     tabId: number,
   ): Promise<TabState | undefined> {
-    return this.updateTab(
-      tabId,
-      {
-        recordingScope: "not_in_scope",
-        updatedAt: Date.now(),
-      },
-    );
+    return this.updateTabState(tabId, {
+      recordingScope: "not_in_scope",
+    });
   }
 
   async setExcluded(
     tabId: number,
   ): Promise<TabState | undefined> {
-    return this.updateTab(
-      tabId,
-      {
-        recordingScope: "excluded",
-        updatedAt: Date.now(),
-      },
-    );
+    return this.updateTabState(tabId, {
+      recordingScope: "excluded",
+    });
   }
 
   async setConnected(
     tabId: number,
     connected: boolean,
   ): Promise<TabState | undefined> {
-    return this.updateTab(
-      tabId,
-      {
-        connected,
-        updatedAt: Date.now(),
-      },
-    );
+    return this.updateTabState(tabId, {
+      connected,
+    });
   }
 
-  async resetRecordingScopesFromAllowlist(): Promise<TabState[]> {
-    return this.updateTabs(
+  async resetRecordingScopesFromAllowlist(): Promise<
+    TabState[]
+  > {
+    return this.updateMatchingTabStates(
       () => true,
       tab => ({
         ...tab,
         recordingScope: this.isAllowlisted(tab.origin)
           ? "recording"
           : "not_in_scope",
-        updatedAt: Date.now(),
       }),
     );
   }
 
   async setRecordingScopeByOrigins(
-    origins:readonly string[],
+    origins: readonly string[],
     recordingScope: RecordingScope,
   ): Promise<TabState[]> {
     const originSet = new Set(origins);
 
-    return this.updateTabs(
+    return this.updateMatchingTabStates(
       tab => originSet.has(tab.origin),
       tab => ({
         ...tab,
         recordingScope,
-        updatedAt: Date.now(),
       }),
     );
   }
@@ -257,10 +213,6 @@ export class TabsService {
       .filter(tab => tab.origin === origin);
   }
 
-  hasTab(tabId: number): boolean {
-    return this.tabsRepository.getTab(tabId) !== undefined;
-  }
-
   getAllowlist(): readonly string[] {
     return this.allowlistRepository.getOrigins();
   }
@@ -271,31 +223,102 @@ export class TabsService {
     return this.allowlistRepository.hasOrigin(origin);
   }
 
-  private async createTab(
+  private async createTabState(
     tab: TabState,
   ): Promise<TabState> {
     await this.tabsRepository.setTab(tab);
+
     this.notifyTabsUpdated();
 
     return tab;
   }
 
-  private async updateTabs(
+  private async updateTabState(
+    tabId: number,
+    patch: Partial<TabState>,
+  ): Promise<TabState | undefined> {
+    const updated =
+      await this.tabsRepository.updateTab(
+        tabId,
+        tab => ({
+          ...tab,
+          ...patch,
+          updatedAt: Date.now(),
+        })
+      );
+
+    if (updated) {
+      this.notifyTabsUpdated();
+    }
+
+    return updated;
+  }
+
+  private async removeTabState(
+    tabId: number,
+  ): Promise<boolean> {
+    const removed =
+      await this.tabsRepository.removeTab(
+        tabId,
+      );
+
+    if (removed) {
+      this.notifyTabsUpdated();
+    }
+
+    return removed;
+  }
+
+  private async updateMatchingTabStates(
     predicate: (tab: TabState) => boolean,
     updater: (tab: TabState) => TabState,
   ): Promise<TabState[]> {
     const updatedTabs =
       await this.tabsRepository.updateTabs(
         predicate,
-        updater,
+        tab => ({
+          ...updater(tab),
+          tabId: tab.tabId,
+          updatedAt: Date.now(),
+        }),
       );
 
-    this.notifyTabsUpdated();
+    if (updatedTabs.length > 0) {
+      this.notifyTabsUpdated();
+    }
 
     return updatedTabs;
   }
 
-  private notifyTabsUpdated() {
+  private async removeMatchingTabStates(
+    predicate: (tab: TabState) => boolean,
+  ): Promise<void> {
+    const tabs = this.tabsRepository
+      .getTabs()
+      .filter(tab => !predicate(tab));
+
+    await this.tabsRepository.setTabs(tabs);
+
+    this.notifyTabsUpdated();
+  }
+
+  private async addAllowlistOrigin(
+    origin: string,
+  ): Promise<void> {
+    await this.allowlistRepository.addOrigin(origin);
+
+    this.notifyAllowlistUpdated();
+  }
+
+  private async removeAllowlistOrigin(
+    origin: string,
+  ): Promise<void> {
+    await this.allowlistRepository.removeOrigin(origin);
+
+    this.notifyAllowlistUpdated();
+  }
+
+  private notifyTabsUpdated(): void {
     this.contentScriptClient.broadcast({
       type: "TABS/UPDATED",
       payload: this.getTabs(),

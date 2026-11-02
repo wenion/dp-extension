@@ -1,5 +1,4 @@
 import type {
-  ContentState,
   Notification,
   OptionsPage,
   OptionsState,
@@ -16,11 +15,6 @@ import type {
  */
 export interface BackgroundProtocol {
   // ===== State =====
-
-  "CONTENT/INITIALIZED": {
-    payload: ContentState;
-    response: void;
-  };
 
   "OPTIONS/INITIALIZED": {
     payload: OptionsState;

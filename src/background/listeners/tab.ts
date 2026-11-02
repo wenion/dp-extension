@@ -1,5 +1,3 @@
-import { extractGoogleDocsId } from "@/shared/utils";
-
 import type { ExtensionController } from "../controllers/ExtensionController";
 
 export function startTabListener(
@@ -29,25 +27,9 @@ export function startTabListener(
 
       await extensionController.handleTabUpdated(
         tabId,
+        tab.url,
         tab.windowId,
         tab.title,
-        extractGoogleDocsId(tab.url),
-      );
-    },
-  );
-
-  chrome.webNavigation.onCommitted.addListener(
-    async (details) => {
-      if (
-        details.transitionType === "auto_subframe" ||
-        details.transitionType === "manual_subframe"
-      ) {
-        return;
-      }
-
-      await extensionController.handleTabNavigated(
-        details.tabId,
-        details.url
       );
     },
   );

@@ -1,28 +1,39 @@
-import { getPlatformName } from "./platform";
+import type { MutationConfig } from "@/shared/mutation-config";
+
+import { getPlatformFromUrl } from "@/shared/platforms";
+import type { Platform } from "@/shared/platforms";
+
 import { initializeSite } from "./registry";
 
 import type { Overlay } from "../overlay/Overlay";
-import type { Platform } from "./platform";
 import type { Dispose } from "./types";
 
 export class SiteCapture {
   private platform?: Platform;
   private dispose?: Dispose;
 
+  getPlatform(): Platform | undefined {
+    return this.platform;
+  }
+
   start(
     url: string,
+    config?: MutationConfig,
     overlay?: Overlay,
   ): boolean {
     if (this.dispose) {
       return false;
     }
 
-    this.platform = getPlatformName(url);
+    const platform = getPlatformFromUrl(url);
 
     this.dispose = initializeSite(
-      this.platform,
+      platform,
+      config,
       overlay,
     );
+
+    this.platform = platform;
 
     return true;
   }

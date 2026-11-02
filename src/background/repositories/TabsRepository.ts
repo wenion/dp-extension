@@ -60,17 +60,15 @@ export class TabsRepository {
     const tab = this.tabs.get(tabId);
 
     if (!tab) {
-      return;
+      return undefined;
     }
 
-    const updated = updater(tab);
-
-    this.tabs.set(
+    const updated = {
+      ...updater(tab),
       tabId,
-      updated,
-    );
+    };
 
-    await this.persist();
+    await this.setTab(updated);
 
     return updated;
   }
@@ -122,12 +120,6 @@ export class TabsRepository {
     await chrome.storage.local.remove(
       STORAGE_KEY,
     );
-  }
-
-  hasTab(
-    tabId: number,
-  ): boolean {
-    return this.tabs.has(tabId);
   }
 
   private async persist(): Promise<void> {

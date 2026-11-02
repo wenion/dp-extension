@@ -28,6 +28,10 @@ export function startExtensionListener(
     await extensionController.handleActionClick(tab.id);
   });
 
+  chrome.runtime.onStartup.addListener(async () => {
+    await extensionController.handleStartup();
+  });
+
   chrome.contextMenus.onClicked.addListener(
     (info, tab) =>
       extensionController.handleContextMenuClicked(

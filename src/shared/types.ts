@@ -1,3 +1,5 @@
+import type { MutationConfig } from "./mutation-config";
+
 export type Profile = {
   id: string;
   email: string;
@@ -252,16 +254,15 @@ export type RecordingScope =
 
 export interface TabState {
   tabId: number;
-  windowId?: number;
-
   url: string;
-  origin: string;
+  windowId?: number;
   title?: string;
+
+  origin: string;
   googleDocId?: string;
 
   recordingScope: RecordingScope;
   connected: boolean;
-
   createdAt: number;
   updatedAt: number;
 };
@@ -312,6 +313,7 @@ export interface BackgroundState {
 
 export interface ContentState extends BackgroundState {
   tabId: number;
+  config?: MutationConfig;
 }
 
 export type OptionsPage =
@@ -339,4 +341,3 @@ export type PanelPage =
 export interface ActiveSession extends Session {
   page?: PanelPage;
 };
-

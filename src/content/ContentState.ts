@@ -1,3 +1,5 @@
+import type { MutationConfig } from "@/shared/mutation-config";
+
 import type {
   ContentState,
   Session,
@@ -11,12 +13,14 @@ export class ContentStore {
   private activeSession?: Session;
   private tabs?: readonly TabState[];
   private tabId?: number;
+  private config?: MutationConfig;
 
-  initialize(state: ContentState) {
+  initialize(state: ContentState): void {
     this.mount = state.mount;
     this.activeSession = state.activeSession;
     this.tabs = state.tabs;
     this.tabId = state.tabId;
+    this.config = state.config;
   }
 
   getState(): ContentStoreState {
@@ -36,6 +40,10 @@ export class ContentStore {
     return this.activeSession;
   }
 
+  getMutationConfig(): MutationConfig | undefined {
+    return this.config;
+  }
+
   getTabs(): readonly TabState[] | undefined {
     return this.tabs;
   }
@@ -50,19 +58,25 @@ export class ContentStore {
     return this.tabId;
   }
 
-  setMount(mount: boolean) {
+  setMount(mount: boolean): void {
     this.mount = mount;
   }
 
   setActiveSession(
     session?: Session,
-  ) {
+  ): void {
     this.activeSession = session;
+  }
+
+  setMutationConfig(
+    config?: MutationConfig,
+  ): void {
+    this.config = config;
   }
 
   setTabs(
     tabs: readonly TabState[],
-  ) {
+  ): void {
     this.tabs = tabs;
   }
 }

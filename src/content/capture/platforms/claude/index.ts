@@ -8,6 +8,8 @@ import {
   createClaudeMutationListener,
 } from "../../handlers/mutation/claude";
 
+import type { MutationConfig } from "@/shared/mutation-config";
+
 import type { Overlay } from "../../../overlay/Overlay";
 import type { Dispose } from "../../types";
 
@@ -20,6 +22,7 @@ const chatgptMutationConfig: MutationObserverInit = {
 
 export const claudePlatform = {
   mount(
+    config?: MutationConfig,
     overlay?: Overlay,
   ): Dispose {
     const group = new ListenerGroup();

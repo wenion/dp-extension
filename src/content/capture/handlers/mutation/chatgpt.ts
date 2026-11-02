@@ -1,52 +1,51 @@
-import type { Trace } from "@/shared/types";
+import type {
+  MutationConfig,
+} from "@/shared/mutation-config";
 
-export const CHATGPT_SELECTORS = {
-  human: [
-    '[data-chatgpt-search-unit-key$=":user"]',
-    '[data-message-role="user"]',
-  ].join(", "),
+import type {
+  Trace,
+} from "@/shared/types";
 
-  ai: [
-    '[data-chatgpt-search-unit-key$=":assistant"]',
-    '[data-message-role="assistant"]',
-  ].join(", "),
-
-  message: [
-    '[data-chatgpt-search-unit-key$=":user"]',
-    '[data-chatgpt-search-unit-key$=":assistant"]',
-    '[data-message-role="user"]',
-    '[data-message-role="assistant"]',
-  ].join(", "),
-} as const;
-
-function getChatGPTMessageId(
+function getAttributeBySelectors(
   node: HTMLElement,
+  selectors: readonly string[],
+  firstOnly = false,
 ): string | undefined {
-  const selectionMessageId =
-    node.getAttribute(
-      "data-chatgpt-selection-message-id",
-    ) ??
-    node.querySelector<HTMLElement>(
-      "[data-chatgpt-selection-message-id]",
-    )?.getAttribute(
-      "data-chatgpt-selection-message-id",
-    );
+  for (const selector of selectors) {
+    const element = node.matches(selector)
+      ? node
+      : node.querySelector<HTMLElement>(selector);
 
-  const searchMessageIds =
-    node.getAttribute(
-      "data-chatgpt-search-message-ids",
-    );
+    if (!element) continue;
 
-  return (
-    selectionMessageId ||
-    searchMessageIds?.trim().split(/\s+/)[0] ||
-    undefined
-  );
+    const attribute = selector.slice(1, -1);
+    const value = element.getAttribute(attribute)?.trim();
+
+    if (value) {
+      return firstOnly
+        ? value.split(/\s+/)[0]
+        : value;
+    }
+  }
+
+  return undefined;
 }
 
 export function createChatGPTMutationListener(
+  config: MutationConfig,
   emit: (trace: Trace) => void
 ): MutationCallback {
+  const { selectors } = config;
+
+  const messageSelectors = {
+    human: selectors.human.join(", "),
+    ai: selectors.ai.join(", "),
+    message: [
+      ...selectors.human,
+      ...selectors.ai,
+    ].join(", "),
+  };
+
   const process = (
     node: Node,
     timestamp: number,
@@ -60,7 +59,7 @@ export function createChatGPTMutationListener(
     if (!el) return;
 
     const messageNode = el.closest<HTMLElement>(
-      CHATGPT_SELECTORS.message,
+      messageSelectors.message,
     );
 
     if (!messageNode) return;
@@ -69,16 +68,11 @@ export function createChatGPTMutationListener(
 
     if (!message?.trim()) return;
 
-    const searchUnitKey =
-      messageNode.getAttribute(
-        "data-chatgpt-search-unit-key",
-      );
-
     const author = messageNode.matches(
-      CHATGPT_SELECTORS.human,
+      messageSelectors.human,
     )
       ? "human"
-      : messageNode.matches(CHATGPT_SELECTORS.ai)
+      : messageNode.matches(messageSelectors.ai)
         ? "AI"
         : "unknown";
 
@@ -88,8 +82,15 @@ export function createChatGPTMutationListener(
       message,
       timestamp,
       author,
-      messageId: getChatGPTMessageId(messageNode),
-      eventId: searchUnitKey ?? undefined,
+      messageId: getAttributeBySelectors(
+        messageNode,
+        selectors.messageId,
+        true,
+      ),
+      eventId: getAttributeBySelectors(
+        messageNode,
+        selectors.eventId,
+      ),
       elementType: type,
       name:
         author === "human"
@@ -121,7 +122,7 @@ export function createChatGPTMutationListener(
       if (!el) return;
 
       const messageNode = el.closest<HTMLElement>(
-        CHATGPT_SELECTORS.message,
+        messageSelectors.message,
       );
 
       if (messageNode) {

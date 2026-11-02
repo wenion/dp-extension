@@ -2,6 +2,7 @@ import { HttpClient } from "./network/HttpClient";
 import { AuthenticatedClient } from "./network/AuthenticatedClient";
 
 import { OAuthApi } from "./api/OAuthApi";
+import { MutationConfigApi } from "./api/MutationConfigApi";
 import { ProfileApi } from "./api/ProfileApi";
 import { SessionApi } from "./api/SessionApi";
 import { TraceApi } from "./api/TraceApi";
@@ -10,6 +11,7 @@ import { ActiveSessionRepository } from "./repositories/ActiveSessionRepository"
 import { AuthRepository } from "./repositories/AuthRepository";
 import { AllowlistRepository } from "./repositories/AllowlistRepository";
 import { ExtensionSettingsRepository } from "./repositories/ExtensionSettingsRepository";
+import { MutationConfigRepository } from "./repositories/MutationConfigRepository";
 import { NotificationRepository } from "./repositories/NotificationRepository";
 import { SessionsRepository } from "./repositories/SessionsRepository";
 import { TabsRepository } from "./repositories/TabsRepository";
@@ -26,6 +28,7 @@ import { AuthenticationService } from "./services/AuthenticationService";
 import { BadgeService } from "./services/BadgeService";
 import { ContentScriptService } from "./services/ContentScriptService";
 import { ExtensionService } from "./services/ExtensionService";
+import { MutationConfigService } from "./services/MutationConfigService";
 import { NotificationService } from "./services/NotificationService";
 import { OAuthService } from "./services/OAuthService";
 import { SessionsService } from "./services/SessionsService";
@@ -50,6 +53,7 @@ class Application {
   readonly authRepository = new AuthRepository();
   readonly allowlistRepository = new AllowlistRepository();
   readonly extensionSettingsRepository = new ExtensionSettingsRepository();
+  readonly mutationConfigRepository = new MutationConfigRepository();
   readonly notificationRepository = new NotificationRepository();
   readonly sessionsRepository = new SessionsRepository();
   readonly tabsRepository = new TabsRepository();
@@ -68,6 +72,9 @@ class Application {
 
   readonly authenticatedClient =
     new AuthenticatedClient(this.oauthService);
+
+  readonly mutationConfigApi =
+    new MutationConfigApi(this.authenticatedClient);
 
   readonly profileApi =
     new ProfileApi(this.authenticatedClient);
@@ -109,7 +116,9 @@ class Application {
 
   readonly extensionService =
     new ExtensionService(
+      this.allowlistRepository,
       this.extensionSettingsRepository,
+      this.mutationConfigRepository,
       this.contentScriptClient,
     );
 
@@ -135,6 +144,12 @@ class Application {
 
   readonly traceProcessorService =
     new TraceProcessorService();
+
+  readonly mutationConfigService =
+    new MutationConfigService(
+      this.mutationConfigApi,
+      this.mutationConfigRepository,
+    );
 
   readonly notificationService =
     new NotificationService(
@@ -176,9 +191,8 @@ class Application {
       this.activeSessionService,
       this.authenticationService,
       this.badgeService,
-      this.contentScriptService,
       this.extensionService,
-      this.googleDocsService,
+      this.mutationConfigService,
       this.notificationService,
       this.sessionsService,
       this.tabsService,
@@ -228,6 +242,7 @@ class Application {
       this.allowlistRepository.initialize(),
       this.authRepository.initialize(),
       this.extensionSettingsRepository.initialize(),
+      this.mutationConfigRepository.initialize(),
       this.sessionsRepository.initialize(),
       this.tabsRepository.initialize(),
       this.traceRepository.initialize(),

@@ -3,9 +3,8 @@ import { env } from "@/config/env";
 import type { ActiveSessionService } from "../services/ActiveSessionService";
 import type { AuthenticationService } from "../services/AuthenticationService";
 import type { BadgeService } from "../services/BadgeService";
-import type { ContentScriptService } from "../services/ContentScriptService";
 import type { ExtensionService } from "../services/ExtensionService";
-import type { GoogleDocsService } from "../services/GoogleDocsService";
+import type { MutationConfigService } from "../services/MutationConfigService";
 import type { NotificationService } from "../services/NotificationService";
 import type { SessionsService } from "../services/SessionsService";
 import type { TabsService } from "../services/TabsService";
@@ -27,22 +26,15 @@ const SIGN_IN_MENU_ID =
 const ACTIVATE_SESSION_MENU_ID =
   "activate-session";
 
-const DEFAULT_ORIGINS = [
-  "https://docs.google.com",
-  "https://chatgpt.com",
-  "https://claude.ai",
-  "https://copilot.com",
-  "https://gemini.google.com",
-  "https://www.overleaf.com",
-] as const;
+const UPDATE_MUTATION_CONFIG_MENU_ID =
+  "update-mutation-config";
 
 export class ExtensionController {
   private activeSessionService: ActiveSessionService;
   private authService: AuthenticationService;
   private badgeService: BadgeService;
-  private contentScriptService: ContentScriptService;
   private extensionService: ExtensionService;
-  private googleDocsService: GoogleDocsService;
+  private mutationConfigService: MutationConfigService;
   private notificationService: NotificationService;
   private sessionsService: SessionsService;
   private tabsService: TabsService;
@@ -53,9 +45,8 @@ export class ExtensionController {
     activeSessionService: ActiveSessionService,
     authService: AuthenticationService,
     badgeService: BadgeService,
-    contentScriptService: ContentScriptService,
     extensionService: ExtensionService,
-    googleDocsService: GoogleDocsService,
+    mutationConfigService: MutationConfigService,
     notificationService: NotificationService,
     sessionsService: SessionsService,
     tabsService: TabsService,
@@ -65,9 +56,8 @@ export class ExtensionController {
     this.activeSessionService = activeSessionService;
     this.authService = authService;
     this.badgeService = badgeService;
-    this.contentScriptService = contentScriptService;
     this.extensionService = extensionService;
-    this.googleDocsService = googleDocsService;
+    this.mutationConfigService = mutationConfigService;
     this.notificationService = notificationService;
     this.sessionsService = sessionsService;
     this.tabsService = tabsService;
@@ -83,7 +73,7 @@ export class ExtensionController {
    */
   async onBackgroundStartup() {
     // Restore tabs from storage.
-    await this.restoreTabs();
+    await this.matchTabsWithChrome();
 
     // Sync remote sessions.
     try {
@@ -98,45 +88,20 @@ export class ExtensionController {
       throw error;
     }
 
-    // Sync connected content scripts.
-    const connectedTabs =
-      this.tabsService
-        .getTabs()
-        .filter(tab => tab.connected);
-
-    await Promise.allSettled(
-      connectedTabs.map(async tab => {
-        const contentState =
-          this.getContentState(
-            tab.tabId,
-          );
-
-        try {
-          await this.extensionService.notifyContent(
-            tab.tabId,
-            contentState,
-          );
-        } catch {
-          await this.tabsService.setConnected(
-            tab.tabId,
-            false,
-          );
-        }
-      }),
-    );
-
     // Restore badge state.
     await this.updateCurrentBadge();
   }
 
   getContentState(
     tabId: number,
+    url: string,
   ): ContentState {
     return {
       mount: this.extensionService.isMountEnabled(),
       activeSession: this.activeSessionService.getActiveSession(),
       tabs: this.tabsService.getTabs(),
       tabId,
+      config: this.mutationConfigService.getMutationConfigFromUrl(url),
     }
   }
 
@@ -179,7 +144,6 @@ export class ExtensionController {
       return;
     }
 
-    // await this.restoreTabs();
     await this.tabsService.resetRecordingScopesFromAllowlist();
 
     await this.activeSessionService.start();
@@ -442,10 +406,6 @@ export class ExtensionController {
     details: chrome.runtime.InstalledDetails,
   ): Promise<void> {
     if (details.reason === "install") {
-      await this.tabsService.addOriginsToAllowlist(
-        DEFAULT_ORIGINS,
-      );
-
       await chrome.tabs.create({
         url: env.apiUrl
       });
@@ -454,6 +414,8 @@ export class ExtensionController {
     await chrome.contextMenus.removeAll();
 
     await this.createContextMenus();
+
+    await this.extensionService.initializeDefaults();
   }
 
   private async createContextMenus(): Promise<void> {
@@ -468,6 +430,12 @@ export class ExtensionController {
     chrome.contextMenus.create({
       id: ACTIVATE_SESSION_MENU_ID,
       title: "Active sessions",
+      contexts: ["action"],
+    });
+
+    chrome.contextMenus.create({
+      id: UPDATE_MUTATION_CONFIG_MENU_ID,
+      title: "Check for config updates",
       contexts: ["action"],
     });
   }
@@ -531,7 +499,7 @@ export class ExtensionController {
       await this.mount();
     }
   }
-  
+
   /**
    * Handles clicks on the extension action button.
    */
@@ -555,39 +523,6 @@ export class ExtensionController {
     await chrome.runtime.openOptionsPage();
   }
 
-  async handleTabNavigated(
-    tabId: number,
-    urlString: string,
-  ) {
-    const url = new URL(urlString);
-
-    const isSupported =
-      this.contentScriptService.isSupported(
-        url.protocol,
-      );
-
-    const isAllowlisted =
-      this.tabsService.isAllowlisted(
-        url.origin,
-      );
-
-    const recordingScope = !isSupported
-      ? "unsupported"
-      : isAllowlisted
-        ? "recording"
-        : "not_in_scope";
-
-    await this.tabsService.addTab({
-      tabId,
-      url: urlString,
-      origin: url.origin,
-      recordingScope,
-      connected: false,
-    });
-
-    await this.updateCurrentBadge();
-  }
-
   async handleTabRemoved(tabId: number) {
     await this.tabsService.removeTab(tabId);
 
@@ -596,42 +531,15 @@ export class ExtensionController {
 
   async handleTabUpdated(
     tabId: number,
-    windowId: number,
+    url: string,
+    windowId?: number,
     title?: string,
-    googleDocId?: string,
   ) {
-    const tab =
-      this.tabsService.getTab(
-        tabId,
-      );
-
-    if (
-      googleDocId &&
-      tab?.googleDocId !== googleDocId
-    ) {
-      await this.googleDocsService.init(
-        tabId,
-        googleDocId,
-      );
-    }
-
-    await this.tabsService.updateTab(
+    await this.tabsService.initializeTab(
       tabId,
-      {
-        windowId,
-        title,
-        googleDocId,
-      },
-    );
-
-    const connected =
-      await this.contentScriptService.isInjected(
-        tabId,
-      );
-
-    await this.tabsService.setConnected(
-      tabId,
-      connected,
+      url,
+      windowId,
+      title,
     );
 
     await this.updateCurrentBadge();
@@ -659,35 +567,31 @@ export class ExtensionController {
       return;
     }
 
-    const url =
-      new URL(chromeTab.url);
+    const url = chromeTab.url;
+    const windowId = chromeTab.windowId;
+    const title = chromeTab.title;
 
-    const isSupported =
-      this.contentScriptService.isSupported(
-        url.protocol,
-      );
-
-    const isAllowlisted =
-      this.tabsService.isAllowlisted(
-        url.origin,
-      );
-
-    const recordingScope = !isSupported
-      ? "unsupported"
-      : isAllowlisted
-        ? "recording"
-        : "not_in_scope";
-
-    await this.tabsService.addTab({
+    await this.tabsService.initializeTab(
       tabId,
-      url: chromeTab.url,
-      origin: url.origin,
-      recordingScope,
-      connected: false,
-      title: chromeTab.title,
-    });
+      url,
+      windowId,
+      title,
+    );
 
     await this.updateCurrentBadge();
+  }
+
+  async handleStartup(): Promise<void> {
+    try {
+      await this.mutationConfigService.fetchRemoteConfigs();
+    } catch (error) {
+      console.error(
+        "Failed to fetch mutation configs on startup:",
+        error,
+      );
+    }
+
+    await this.matchTabsWithChrome();
   }
 
   async handleContextMenuClicked(
@@ -702,6 +606,11 @@ export class ExtensionController {
 
       case ACTIVATE_SESSION_MENU_ID: {
         await chrome.runtime.openOptionsPage();
+        break;
+      }
+
+      case UPDATE_MUTATION_CONFIG_MENU_ID: {
+        await this.mutationConfigService.fetchRemoteConfigs();
         break;
       }
     }
@@ -721,16 +630,33 @@ export class ExtensionController {
     );
   }
 
-  private async restoreTabs() {
-    await this.removeStaleTabs();
+  private async matchTabsWithChrome(): Promise<void> {
+    const chromeTabs = new Map(
+      (await chrome.tabs.query({}))
+        .filter(tab => tab.id !== undefined)
+        .map(tab => [tab.id, tab] as const),
+    );
 
-    const tabs =
-      this.tabsService.getTabs();
+    const orphanedTabIds: number[] = [];
 
-    await Promise.allSettled(
-      tabs.map(async tab => {
+    for (const tab of this.tabsService.getTabs()) {
+      const chromeTab = chromeTabs.get(tab.tabId);
+
+      if (!chromeTab) {
+        orphanedTabIds.push(tab.tabId);
+        continue;
+      }
+
+      if (chromeTab.url && chromeTab.url !== tab.url) {
+        await this.tabsService.initializeTab(
+          tab.tabId,
+          chromeTab.url,
+          chromeTab.windowId,
+          chromeTab.title,
+        );
+      } else if (chromeTab.url) {
         const connected =
-          await this.contentScriptService.isInjected(
+          await this.tabsService.isInjected(
             tab.tabId,
           );
 
@@ -738,33 +664,11 @@ export class ExtensionController {
           tab.tabId,
           connected,
         );
-      }),
-    );
-  }
-
-  private async removeStaleTabs(): Promise<void> {
-    const chromeTabs =
-      await chrome.tabs.query({});
-
-    const existingTabIds = new Set(
-      chromeTabs
-        .map(tab => tab.id)
-        .filter(
-          (id): id is number =>
-            id !== undefined,
-        ),
-    );
-
-    const staleTabIds =
-      this.tabsService
-        .getTabs()
-        .filter(tab =>
-          !existingTabIds.has(tab.tabId),
-        )
-        .map(tab => tab.tabId);
+      }
+    }
 
     await this.tabsService.removeTabs(
-      staleTabIds,
+      orphanedTabIds,
     );
   }
 

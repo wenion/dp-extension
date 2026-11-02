@@ -10,16 +10,15 @@ import "@/styles/content.css";
 
 const store = new ContentStore();
 const overlay = new Overlay();
-const capture = new SiteCapture();
+const site = new SiteCapture();
 
 const controller = new ContentController(
   store,
   overlay,
-  capture,
+  site,
 );
 
 startBackgroundListener(controller);
-
 
 async function initialize() {
   try {

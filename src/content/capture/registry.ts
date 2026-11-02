@@ -1,3 +1,6 @@
+import type { MutationConfig } from "@/shared/mutation-config";
+import type { Platform } from "@/shared/platforms";
+
 import { chatgptPlatform } from "./platforms/chatGPT";
 import { copilotPlatform } from "./platforms/copilot";
 import { claudePlatform } from "./platforms/claude";
@@ -9,12 +12,14 @@ import { overleafPlatform } from "./platforms/overleaf";
 import type { Dispose } from "./types";
 import type { Overlay } from "../overlay/Overlay";
 
-
-export interface Platform {
-  mount(overlay?: Overlay): Dispose;
+export interface SitePlatform {
+  mount(
+    config?: MutationConfig,
+    overlay?: Overlay,
+  ): Dispose;
 }
 
-export const registry: Record<string, Platform> = {
+export const registry: Record<Platform, SitePlatform> = {
   chatgpt: chatgptPlatform,
   copilot: copilotPlatform,
   gemini: geminiPlatform,
@@ -25,11 +30,12 @@ export const registry: Record<string, Platform> = {
 };
 
 export function initializeSite(
-  platformName: string,
+  platform: Platform,
+  config?: MutationConfig,
   overlay?: Overlay,
 ): Dispose {
-  return (
-    registry[platformName]
-    ?? registry.default
-  ).mount(overlay);
+  return registry[platform].mount(
+    config,
+    overlay,
+  );
 }

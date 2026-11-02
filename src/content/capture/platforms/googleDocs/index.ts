@@ -8,6 +8,8 @@ import { mountGoogleDocsXHR } from "./xhr";
 
 import { ListenerGroup } from "../../listener/ListenerGroup";
 
+import type { MutationConfig } from "@/shared/mutation-config";
+
 import type {
   GoogleDocsMeta,
   UserEvent,
@@ -18,6 +20,7 @@ import type { Dispose } from "../../types";
 
 export const googleDocsPlatform = {
   mount(
+    config?: MutationConfig,
     overlay?: Overlay,
   ): Dispose {
     const group = new ListenerGroup();

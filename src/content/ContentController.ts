@@ -3,21 +3,20 @@ import {
   captureStopped,
 } from "./message/backgroundClient";
 
-import type { ContentStore } from "./ContentState";
-import type { SiteCapture } from "./capture/SiteCapture";
-import type { Overlay } from "./overlay/Overlay";
-
 import type {
   ContentState,
   Session,
   TabState,
 } from "@/shared/types";
 
+import type { ContentStore } from "./ContentState";
+import type { SiteCapture } from "./capture/SiteCapture";
+import type { Overlay } from "./overlay/Overlay";
 
 export class ContentController {
-  private store: ContentStore;
-  private overlay: Overlay;
-  private siteCapture: SiteCapture;
+  private readonly store: ContentStore;
+  private readonly overlay: Overlay;
+  private readonly siteCapture: SiteCapture;
 
   constructor(
     store: ContentStore,
@@ -46,6 +45,17 @@ export class ContentController {
     this.updateOverlay();
   }
 
+  showError(error: unknown) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : String(error);
+
+    this.overlay.show({
+      notice: message,
+    });
+  }
+
   async setActiveSession(
     session?: Session,
   ): Promise<void> {
@@ -62,17 +72,6 @@ export class ContentController {
     await this.updateCapture();
   }
 
-  showError(error: unknown) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : String(error);
-
-    this.overlay.show({
-      notice: message,
-    });
-  }
-
   private updateOverlay(): void {
     this.store.isMounted()
       ? this.overlay.show(this.store.getState())
@@ -86,11 +85,19 @@ export class ContentController {
     const tab =
       this.store.getTab();
 
+    const config =
+      this.store.getMutationConfig();
+
     if (
       session &&
       tab?.recordingScope === "recording"
     ) {
-      if (this.siteCapture.start(tab.url)) {
+      if (
+        this.siteCapture.start(
+          tab.url,
+          config,
+        )
+      ) {
         try {
           await captureStarted();
         } catch (error) {

@@ -8,6 +8,8 @@ import { ListenerGroup } from "../listener/ListenerGroup";
 import { observe } from "../listener/observe";
 import { mountCommonListeners } from "./common";
 
+import type { MutationConfig } from "@/shared/mutation-config";
+
 import type { Overlay } from "../../overlay/Overlay";
 import type { Dispose } from "../types";
 
@@ -22,6 +24,7 @@ const geminiMutationConfig: MutationObserverInit = {
 
 export const geminiPlatform = {
   mount(
+    config?: MutationConfig,
     overlay?: Overlay,
   ): Dispose {
     const group = new ListenerGroup();

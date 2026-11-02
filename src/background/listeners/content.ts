@@ -143,6 +143,7 @@ async function routeContentEvent(
     case "CONTENT/CONNECT":
       return extensionController.getContentState(
         tabId,
+        tab.url,
       );
 
     case "CAPTURE/STARTED":

@@ -11,12 +11,6 @@ export function startBackgroundListener(
   chrome.runtime.onMessage.addListener(
     (msg: BackgroundEvent) => {
       switch (msg.type) {
-        case "CONTENT/INITIALIZED":
-          contentController.initializeStore(
-            msg.payload
-          );
-          return;
-
         case "MOUNT/UPDATED":
           contentController.setMount(msg.payload.mounted);
           return;

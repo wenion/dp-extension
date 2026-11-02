@@ -13,6 +13,8 @@ import { ListenerGroup } from "../listener/ListenerGroup";
 import { listen } from "../listener/listen";
 import { observe } from "../listener/observe";
 
+import type { MutationConfig } from "@/shared/mutation-config";
+
 import type { Overlay } from "../../overlay/Overlay";
 import type { Dispose } from "../types";
 
@@ -143,6 +145,7 @@ function mountOverleafEditorListeners(
 
 export const overleafPlatform = {
   mount(
+    config?: MutationConfig,
     overlay?: Overlay,
   ): Dispose {
     const group = new ListenerGroup();

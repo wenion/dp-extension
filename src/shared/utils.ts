@@ -16,3 +16,12 @@ export function extractGoogleDocsId(
     return undefined;
   }
 }
+
+export function isSupportedProtocol(
+  protocol: string,
+): boolean {
+  return (
+    protocol === "http:" ||
+    protocol === "https:"
+  );
+}
