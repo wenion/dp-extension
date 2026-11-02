@@ -1726,21 +1726,48 @@ export class TraceProcessorService {
       );
     }
 
-    // 6. Flatten conversation turns into traces.
+    // 6. Deduplicate conversation turns by userAsk IDs.
+    const seenUserAsks = new Set<string>();
+
+    const uniqueConversationTurns =
+      conversationTurns.filter(turn => {
+        // Remove turns without AI replies.
+        if (turn.aiReplies.length === 0) {
+          return false;
+        }
+
+        const { messageId, eventId } = turn.userAsk;
+
+        // Keep turns without both IDs.
+        if (!messageId || !eventId) {
+          return true;
+        }
+
+        const key = JSON.stringify([messageId, eventId]);
+
+        if (seenUserAsks.has(key)) {
+          return false;
+        }
+
+        seenUserAsks.add(key);
+        return true;
+      });
+
+    // 7. Flatten conversation turns into traces.
     const validatedMutationTraces: Trace[] =
-      conversationTurns.flatMap(turn =>
+      uniqueConversationTurns.flatMap(turn =>
         turn.aiReplies.length === 0
           ? []
           : [turn.userAsk, ...turn.aiReplies]
       );
 
-    // 7. Merge with non-mutation traces.
+    // 8. Merge with non-mutation traces.
     const mergedTraces: Trace[] = [
       ...nonMutationTraces,
       ...validatedMutationTraces,
     ];
 
-    // 8. Sort by sourceSequence in ascending order.
+    // 9. Sort by sourceSequence in ascending order.
     mergedTraces.sort(
       (a, b) =>
         a.timestamp - b.timestamp ||

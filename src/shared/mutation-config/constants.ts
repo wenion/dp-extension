@@ -27,6 +27,33 @@ export const CHATGPT_MUTATION_CONFIG = {
   },
 } as const satisfies MutationConfig;
 
+export const CLAUDE_MUTATION_CONFIG = {
+  selectors: {
+    human: [
+      '[data-cds="UserMessage"]',
+      '[data-testid="user-message"]',
+    ],
+
+    ai: [
+      '[data-cds="AssistantMessage"]',
+      '[data-testid="assistant-message"]',
+      ".font-claude-response",
+    ],
+
+    messageId: [
+      "[data-turn-key]",
+      "[data-index]",
+      "[aria-posinset]",
+    ],
+
+    eventId: [
+      "[data-turn-key]",
+      "[aria-label]",
+    ],
+  },
+} as const satisfies MutationConfig;
+
 export const DEFAULT_MUTATION_CONFIGS = {
   chatgpt: CHATGPT_MUTATION_CONFIG,
+  claude: CLAUDE_MUTATION_CONFIG,
 } satisfies MutationConfigs;

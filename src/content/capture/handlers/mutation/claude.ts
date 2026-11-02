@@ -1,33 +1,42 @@
+import type {
+  MutationConfig,
+} from "@/shared/mutation-config";
+
 import type { Trace } from "@/shared/types";
 
-export const CLAUDE_SELECTORS = {
-  human: [
-    '[data-testid="user-message"]',
-  ].join(", "),
+function getAncestorAttribute(
+  node: HTMLElement,
+  selectors: readonly string[],
+): string | undefined {
+  for (const selector of selectors) {
+    const element = node.closest<HTMLElement>(selector);
 
-  ai: [
-    ".font-claude-response",
-    '[data-testid="assistant-message"]',
-  ].join(", "),
+    if (!element) continue;
 
-  messageContainer: [
-    '[data-testid="transcript-row"]',
-  ].join(", "),
+    const attribute = selector.slice(1, -1);
+    const value = element.getAttribute(attribute)?.trim();
 
-  article: [
-    '[role="article"][aria-posinset]',
-  ].join(", "),
+    if (value) return value;
+  }
 
-  message: [
-    '[data-testid="user-message"]',
-    ".font-claude-response",
-    '[data-testid="assistant-message"]',
-  ].join(", "),
-} as const;
+  return undefined;
+}
 
 export function createClaudeMutationListener(
+  config: MutationConfig,
   emit: (trace: Trace) => void,
 ): MutationCallback {
+  const { selectors } = config;
+
+  const messageSelectors = {
+    human: selectors.human.join(", "),
+    ai: selectors.ai.join(", "),
+    message: [
+      ...selectors.human,
+      ...selectors.ai,
+    ].join(", "),
+  };
+
   const process = (
     messageNode: HTMLElement,
     timestamp: number,
@@ -38,20 +47,12 @@ export function createClaudeMutationListener(
     if (!message?.trim()) return;
 
     const author = messageNode.matches(
-      CLAUDE_SELECTORS.human,
+      messageSelectors.human,
     )
       ? "human"
-      : messageNode.matches(CLAUDE_SELECTORS.ai)
+      : messageNode.matches(messageSelectors.ai)
         ? "AI"
         : "unknown";
-
-    const container = messageNode.closest<HTMLElement>(
-      CLAUDE_SELECTORS.messageContainer,
-    );
-
-    const article = messageNode.closest<HTMLElement>(
-      CLAUDE_SELECTORS.article,
-    );
 
     const data = {
       eventType: "mutation",
@@ -59,13 +60,14 @@ export function createClaudeMutationListener(
       message,
       timestamp,
       author,
-      messageId:
-        container?.getAttribute("data-index") ??
-        article?.getAttribute("aria-posinset") ??
-        undefined,
-      eventId:
-        article?.getAttribute("aria-label") ??
-        undefined,
+      messageId: getAncestorAttribute(
+        messageNode,
+        selectors.messageId,
+      ),
+      eventId: getAncestorAttribute(
+        messageNode,
+        selectors.eventId,
+      ),
       elementType: type,
       name:
         author === "human"
@@ -83,7 +85,6 @@ export function createClaudeMutationListener(
     _observer: MutationObserver,
   ) => {
     const timestamp = Date.now();
-
     const elements = new Map<HTMLElement, string>();
 
     const collect = (
@@ -99,7 +100,7 @@ export function createClaudeMutationListener(
 
       // 1. Find the closest message.
       const messageNode = el.closest<HTMLElement>(
-        CLAUDE_SELECTORS.message,
+        messageSelectors.message,
       );
 
       if (messageNode) {
@@ -111,7 +112,7 @@ export function createClaudeMutationListener(
       if (type === "addedNode") {
         const messageNodes =
           el.querySelectorAll<HTMLElement>(
-            CLAUDE_SELECTORS.message,
+            messageSelectors.message,
           );
 
         for (const messageNode of messageNodes) {
