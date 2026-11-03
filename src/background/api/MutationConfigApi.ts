@@ -13,7 +13,7 @@ export class MutationConfigApi {
     localConfigs: MutationConfigs,
   ): Promise<MutationConfigs> {
     return this.http.post<MutationConfigs>(
-      "/api/mutation-configs",
+      "/api/v1/mutation-configs",
       { localConfigs },
     );
   }
