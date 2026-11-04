@@ -10,31 +10,31 @@ import type {
 } from "@/shared/types";
 
 import type { ContentStore } from "./ContentState";
-import type { SiteCapture } from "./capture/SiteCapture";
+import type { Site } from "./capture/Site";
 import type { Overlay } from "./overlay/Overlay";
 
 export class ContentController {
   private readonly store: ContentStore;
   private readonly overlay: Overlay;
-  private readonly siteCapture: SiteCapture;
+  private readonly site: Site;
 
   constructor(
     store: ContentStore,
     overlay: Overlay,
-    siteCapture: SiteCapture,
+    site: Site,
   ) {
     this.store = store;
     this.overlay = overlay;
-    this.siteCapture = siteCapture;
+    this.site = site;
   }
 
-  async initializeStore(
+  async initialize(
     state: ContentState,
   ): Promise<void> {
     this.store.initialize(state);
 
     this.updateOverlay();
-    await this.updateCapture();
+    await this.updateSite();
   }
 
   setMount(
@@ -61,7 +61,7 @@ export class ContentController {
   ): Promise<void> {
     this.store.setActiveSession(session);
 
-    await this.updateCapture();
+    await this.updateSite();
   }
 
   async setTabs(
@@ -69,7 +69,7 @@ export class ContentController {
   ): Promise<void> {
     this.store.setTabs(tabs);
 
-    await this.updateCapture();
+    await this.updateSite();
   }
 
   private updateOverlay(): void {
@@ -78,7 +78,7 @@ export class ContentController {
       : this.overlay.hide();
   }
 
-  private async updateCapture(): Promise<void> {
+  private async updateSite(): Promise<void> {
     const session =
       this.store.getActiveSession();
 
@@ -93,7 +93,7 @@ export class ContentController {
       tab?.recordingScope === "recording"
     ) {
       if (
-        this.siteCapture.start(
+        this.site.start(
           tab.url,
           config,
         )
@@ -108,7 +108,7 @@ export class ContentController {
       return;
     }
 
-    if (this.siteCapture.stop()) {
+    if (this.site.stop()) {
       try {
         await captureStopped();
       } catch (error) {

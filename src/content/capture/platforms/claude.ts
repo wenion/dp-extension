@@ -1,22 +1,22 @@
-import { sendUserTrace } from "../../../message/backgroundClient";
+import { sendUserTrace } from "../../message/backgroundClient";
 
-import { ListenerGroup } from "../../listener/ListenerGroup";
-import { mountCommonListeners } from "../common";
+import { ListenerGroup } from "../listener/ListenerGroup";
+import { mountCommonListeners } from "./common";
 
-import { observe } from "../../listener/observe";
+import { observe } from "../listener/observe";
 import {
   createClaudeMutationListener,
-} from "../../handlers/mutation/claude";
+} from "../handlers/mutation/claude";
 
 import type { MutationConfig } from "@/shared/mutation-config";
-import type { Overlay } from "../../../overlay/Overlay";
-import type { Dispose } from "../../types";
+import type { Overlay } from "../../overlay/Overlay";
+import type { Dispose } from "../types";
 
 const claudeMutationConfig: MutationObserverInit = {
-  childList: true, // Watch for addition or removal of child nodes
-  attributes: true, // Watch for changes to attributes
-  subtree: true,   // Watch for changes in descendant nodes
-  characterData: true, // Text content changed
+  childList: true,
+  attributes: true,
+  subtree: true,
+  characterData: true,
 };
 
 export const claudePlatform = {
@@ -29,10 +29,6 @@ export const claudePlatform = {
     group.add(
       mountCommonListeners(overlay),
     );
-
-    // group.add(
-    //   mountClaudeFetch(sendUserTrace),
-    // );
 
     if (config) {
       group.add(

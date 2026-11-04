@@ -4,13 +4,13 @@ import { startBackgroundListener } from "./message/backgroundListener";
 import { ContentController } from "./ContentController";
 import { ContentStore } from "./ContentState";
 import { Overlay } from "./overlay/Overlay";
-import { SiteCapture } from "./capture/SiteCapture";
+import { Site } from "./capture/Site";
 
 import "@/styles/content.css";
 
 const store = new ContentStore();
 const overlay = new Overlay();
-const site = new SiteCapture();
+const site = new Site();
 
 const controller = new ContentController(
   store,
@@ -20,11 +20,11 @@ const controller = new ContentController(
 
 startBackgroundListener(controller);
 
-async function initialize() {
+async function init() {
   try {
     const state = await connect();
 
-    await controller.initializeStore(state);
+    await controller.initialize(state);
   } catch (error) {
     console.error(
       "Failed to initialize content script:",
@@ -33,4 +33,4 @@ async function initialize() {
   }
 }
 
-initialize();
+init();

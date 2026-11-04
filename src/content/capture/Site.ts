@@ -8,7 +8,7 @@ import { initializeSite } from "./registry";
 import type { Overlay } from "../overlay/Overlay";
 import type { Dispose } from "./types";
 
-export class SiteCapture {
+export class Site {
   private platform?: Platform;
   private dispose?: Dispose;
 

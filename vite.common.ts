@@ -8,7 +8,6 @@ export const common = {
   envPrefix: [
     "VITE_",
     "XHR_INTERCEPTOR_RESOURCES",
-    "FETCH_INTERCEPTOR_RESOURCES",
   ],
 
   define: {
