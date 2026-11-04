@@ -1,7 +1,7 @@
 export const AI_PLATFORM_HOSTS = {
   chatgpt: ["chatgpt.com"],
   claude: ["claude.ai"],
-  copilot: ["copilot.microsoft.com"],
+  copilot: ["copilot.com"],
   gemini: ["gemini.google.com"],
 } as const;
 

@@ -1,128 +1,162 @@
-import type { Trace } from "@/shared/types";
+import type {
+  MutationConfig,
+} from "@/shared/mutation-config";
 
-const USER_MESSAGE_SELECTOR =
-  '[data-testid="chatOutput"]';
+import type {
+  Trace,
+} from "@/shared/types";
 
-const AI_MESSAGE_SELECTOR =
-  '[data-testid="markdown-reply"]';
+function getAttributeBySelectors(
+  node: HTMLElement,
+  selectors: readonly string[],
+  attribute: string,
+): string | undefined {
+  for (const selector of selectors) {
+    const element = node.matches(selector)
+      ? node
+      : node.closest<HTMLElement>(selector) ??
+        node.querySelector<HTMLElement>(selector);
 
-const MESSAGE_SELECTOR =
-  `${USER_MESSAGE_SELECTOR}, ${AI_MESSAGE_SELECTOR}`;
+    const value = element
+      ?.getAttribute(attribute)
+      ?.trim();
 
-export function copilotMutationHandler(
-  node: HTMLElement
-): Trace {
-  const data = {} as Trace;
+    if (value) {
+      return value;
+    }
+  }
 
-  data.eventType = "mutation";
-
-  data.tag = node.tagName;
-
-  data.author = node.matches(USER_MESSAGE_SELECTOR)
-    ? "human"
-    : "AI";
-
-  data.message = node.innerText;
-
-  // AI messages have data-message-id
-  data.sessionId =
-    node.getAttribute("data-message-id") || "";
-
-  data.timestamp = Date.now();
-
-  data.name =
-    data.author === "human"
-      ? "copilot-user"
-      : "copilot-ai";
-
-  return data;
+  return undefined;
 }
 
 export function createCopilotMutationListener(
-  emit: (node: HTMLElement) => void
+  config: MutationConfig,
+  emit: (trace: Trace) => void,
 ): MutationCallback {
-  const innerTextCache =
-    new WeakMap<HTMLElement, string>();
+  const { selectors } = config;
 
-  const func = (node: HTMLElement) => {
-    const text = node.innerText;
+  const messageSelectors = {
+    human: selectors.human.join(", "),
+    ai: selectors.ai.join(", "),
+    message: [
+      ...selectors.human,
+      ...selectors.ai,
+    ].join(", "),
+  };
 
-    if (innerTextCache.get(node) === text) {
-      return;
-    }
+  const process = (
+    messageNode: HTMLElement,
+    timestamp: number,
+    type: string,
+  ) => {
+    if (!messageNode.isConnected) return;
 
-    innerTextCache.set(node, text);
-    emit(node);
+    const message = messageNode.innerText;
+
+    if (!message?.trim()) return;
+
+    const author = messageNode.matches(
+      messageSelectors.human,
+    )
+      ? "human"
+      : messageNode.matches(messageSelectors.ai)
+        ? "AI"
+        : "unknown";
+
+    const messageId = author === "AI"
+      ? getAttributeBySelectors(
+          messageNode,
+          selectors.messageId,
+          "data-message-id",
+        )
+      : getAttributeBySelectors(
+          messageNode,
+          selectors.messageId,
+          "id",
+        );
+
+    const eventId = getAttributeBySelectors(
+      messageNode,
+      selectors.eventId,
+      "data-virtualizer-key",
+    );
+
+    const data = {
+      eventType: "mutation",
+      tag: messageNode.tagName,
+      message,
+      timestamp,
+      author,
+      messageId,
+      eventId,
+      elementType: type,
+      name:
+        author === "human"
+          ? "copilot-user"
+          : author === "AI"
+            ? "copilot-ai"
+            : "copilot-unknown",
+    } as Trace;
+
+    emit(data);
   };
 
   return (
     mutationList: MutationRecord[],
-    _observer: MutationObserver
+    _observer: MutationObserver,
   ) => {
+    const timestamp = Date.now();
+
+    const elements = new Map<
+      HTMLElement,
+      string
+    >();
+
+    const collect = (
+      node: Node,
+      type: string,
+    ) => {
+      const el =
+        node instanceof HTMLElement
+          ? node
+          : node.parentElement;
+
+      if (!el) return;
+
+      const messageNode = el.closest<HTMLElement>(
+        messageSelectors.message,
+      );
+
+      if (messageNode) {
+        elements.set(messageNode, type);
+      }
+    };
+
     for (const mutation of mutationList) {
-      let target: HTMLElement | null = null;
-
-      if (
-        mutation.type === "characterData"
-      ) {
-        target = mutation.target.parentElement;
-      } else if (
-        mutation.target instanceof HTMLElement
-      ) {
-        target = mutation.target;
-      }
-
-      if (!target) {
-        continue;
-      }
-
-      // Text changes, especially AI streaming
-      if (mutation.type === "characterData") {
-        const messageContainer =
-          target.closest<HTMLElement>(
-            MESSAGE_SELECTOR,
-          );
-
-        if (messageContainer) {
-          func(messageContainer);
-        }
-      }
+      // Capture changes within existing messages.
+      collect(mutation.target, mutation.type);
 
       if (mutation.type === "childList") {
         mutation.addedNodes.forEach(node => {
-          if (!(node instanceof HTMLElement)) {
-            return;
+          // Capture messages added directly.
+          collect(node, "addedNode");
+
+          // Capture messages inside added containers.
+          if (node instanceof HTMLElement) {
+            node
+              .querySelectorAll<HTMLElement>(
+                messageSelectors.message,
+              )
+              .forEach(message => {
+                elements.set(message, "addedNode");
+              });
           }
-
-          if (node.matches(MESSAGE_SELECTOR)) {
-            func(node);
-            return;
-          }
-
-          const messageContainers =
-            node.querySelectorAll<HTMLElement>(
-              MESSAGE_SELECTOR,
-            );
-
-          messageContainers.forEach(
-            messageContainer => {
-              func(messageContainer);
-            },
-          );
         });
-
-        // Important for Copilot streaming:
-        // sometimes the added node is inside an
-        // existing markdown-reply container.
-        const messageContainer =
-          target.closest<HTMLElement>(
-            MESSAGE_SELECTOR,
-          );
-
-        if (messageContainer) {
-          func(messageContainer);
-        }
       }
+    }
+
+    for (const [messageNode, type] of elements) {
+      process(messageNode, timestamp, type);
     }
   };
 }
