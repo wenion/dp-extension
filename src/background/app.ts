@@ -2,7 +2,7 @@ import { HttpClient } from "./network/HttpClient";
 import { AuthenticatedClient } from "./network/AuthenticatedClient";
 
 import { OAuthApi } from "./api/OAuthApi";
-import { MutationConfigApi } from "./api/MutationConfigApi";
+import { ExtensionConfigApi } from "./api/ExtensionConfigApi";
 import { ProfileApi } from "./api/ProfileApi";
 import { SessionApi } from "./api/SessionApi";
 import { TraceApi } from "./api/TraceApi";
@@ -11,7 +11,7 @@ import { ActiveSessionRepository } from "./repositories/ActiveSessionRepository"
 import { AuthRepository } from "./repositories/AuthRepository";
 import { AllowlistRepository } from "./repositories/AllowlistRepository";
 import { ExtensionSettingsRepository } from "./repositories/ExtensionSettingsRepository";
-import { MutationConfigRepository } from "./repositories/MutationConfigRepository";
+import { ExtensionConfigRepository } from "./repositories/ExtensionConfigRepository";
 import { NotificationRepository } from "./repositories/NotificationRepository";
 import { SessionsRepository } from "./repositories/SessionsRepository";
 import { TabsRepository } from "./repositories/TabsRepository";
@@ -27,8 +27,8 @@ import { ActiveSessionService } from "./services/ActiveSessionService";
 import { AuthenticationService } from "./services/AuthenticationService";
 import { BadgeService } from "./services/BadgeService";
 import { ContentScriptService } from "./services/ContentScriptService";
+import { ExtensionConfigService } from "./services/ExtensionConfigService";
 import { ExtensionService } from "./services/ExtensionService";
-import { MutationConfigService } from "./services/MutationConfigService";
 import { NotificationService } from "./services/NotificationService";
 import { OAuthService } from "./services/OAuthService";
 import { SessionsService } from "./services/SessionsService";
@@ -52,8 +52,8 @@ class Application {
   readonly activeSessionRepository = new ActiveSessionRepository();
   readonly authRepository = new AuthRepository();
   readonly allowlistRepository = new AllowlistRepository();
+  readonly extensionConfigRepository = new ExtensionConfigRepository();
   readonly extensionSettingsRepository = new ExtensionSettingsRepository();
-  readonly mutationConfigRepository = new MutationConfigRepository();
   readonly notificationRepository = new NotificationRepository();
   readonly sessionsRepository = new SessionsRepository();
   readonly tabsRepository = new TabsRepository();
@@ -73,8 +73,8 @@ class Application {
   readonly authenticatedClient =
     new AuthenticatedClient(this.oauthService);
 
-  readonly mutationConfigApi =
-    new MutationConfigApi(this.authenticatedClient);
+  readonly extensionConfigApi =
+    new ExtensionConfigApi(this.authenticatedClient);
 
   readonly profileApi =
     new ProfileApi(this.authenticatedClient);
@@ -117,8 +117,8 @@ class Application {
   readonly extensionService =
     new ExtensionService(
       this.allowlistRepository,
+      this.extensionConfigRepository,
       this.extensionSettingsRepository,
-      this.mutationConfigRepository,
       this.contentScriptClient,
     );
 
@@ -145,10 +145,11 @@ class Application {
   readonly traceProcessorService =
     new TraceProcessorService();
 
-  readonly mutationConfigService =
-    new MutationConfigService(
-      this.mutationConfigApi,
-      this.mutationConfigRepository,
+  readonly extensionConfigService =
+    new ExtensionConfigService(
+      this.extensionConfigApi,
+      this.extensionConfigRepository,
+      this.extensionSettingsRepository,
     );
 
   readonly notificationService =
@@ -191,8 +192,8 @@ class Application {
       this.activeSessionService,
       this.authenticationService,
       this.badgeService,
+      this.extensionConfigService,
       this.extensionService,
-      this.mutationConfigService,
       this.notificationService,
       this.sessionsService,
       this.tabsService,
@@ -242,7 +243,7 @@ class Application {
       this.allowlistRepository.initialize(),
       this.authRepository.initialize(),
       this.extensionSettingsRepository.initialize(),
-      this.mutationConfigRepository.initialize(),
+      this.extensionConfigRepository.initialize(),
       this.sessionsRepository.initialize(),
       this.tabsRepository.initialize(),
       this.traceRepository.initialize(),

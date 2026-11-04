@@ -3,8 +3,8 @@ import { env } from "@/config/env";
 import type { ActiveSessionService } from "../services/ActiveSessionService";
 import type { AuthenticationService } from "../services/AuthenticationService";
 import type { BadgeService } from "../services/BadgeService";
+import type { ExtensionConfigService } from "../services/ExtensionConfigService";
 import type { ExtensionService } from "../services/ExtensionService";
-import type { MutationConfigService } from "../services/MutationConfigService";
 import type { NotificationService } from "../services/NotificationService";
 import type { SessionsService } from "../services/SessionsService";
 import type { TabsService } from "../services/TabsService";
@@ -33,8 +33,8 @@ export class ExtensionController {
   private activeSessionService: ActiveSessionService;
   private authService: AuthenticationService;
   private badgeService: BadgeService;
+  private extensionConfigService: ExtensionConfigService;
   private extensionService: ExtensionService;
-  private mutationConfigService: MutationConfigService;
   private notificationService: NotificationService;
   private sessionsService: SessionsService;
   private tabsService: TabsService;
@@ -45,8 +45,8 @@ export class ExtensionController {
     activeSessionService: ActiveSessionService,
     authService: AuthenticationService,
     badgeService: BadgeService,
+    extensionConfigService: ExtensionConfigService,
     extensionService: ExtensionService,
-    mutationConfigService: MutationConfigService,
     notificationService: NotificationService,
     sessionsService: SessionsService,
     tabsService: TabsService,
@@ -56,8 +56,8 @@ export class ExtensionController {
     this.activeSessionService = activeSessionService;
     this.authService = authService;
     this.badgeService = badgeService;
+    this.extensionConfigService = extensionConfigService;
     this.extensionService = extensionService;
-    this.mutationConfigService = mutationConfigService;
     this.notificationService = notificationService;
     this.sessionsService = sessionsService;
     this.tabsService = tabsService;
@@ -101,7 +101,7 @@ export class ExtensionController {
       activeSession: this.activeSessionService.getActiveSession(),
       tabs: this.tabsService.getTabs(),
       tabId,
-      config: this.mutationConfigService.getMutationConfigFromUrl(url),
+      config: this.extensionConfigService.getMutationConfigFromUrl(url),
     }
   }
 
@@ -583,7 +583,7 @@ export class ExtensionController {
 
   async handleStartup(): Promise<void> {
     try {
-      await this.mutationConfigService.fetchRemoteConfigs();
+      await this.extensionConfigService.fetchRemoteConfig();
     } catch (error) {
       console.error(
         "Failed to fetch mutation configs on startup:",
@@ -610,7 +610,7 @@ export class ExtensionController {
       }
 
       case UPDATE_MUTATION_CONFIG_MENU_ID: {
-        await this.mutationConfigService.fetchRemoteConfigs();
+        await this.extensionConfigService.fetchRemoteConfig();
         break;
       }
     }

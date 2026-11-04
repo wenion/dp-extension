@@ -1,6 +1,6 @@
 import type { AllowlistRepository } from "../repositories/AllowlistRepository";
+import type { ExtensionConfigRepository } from "../repositories/ExtensionConfigRepository";
 import type { ExtensionSettingsRepository } from "../repositories/ExtensionSettingsRepository";
-import type { MutationConfigRepository } from "../repositories/MutationConfigRepository";
 import type { ContentScriptClient } from "../clients/ContentScriptClient";
 
 import type {
@@ -16,23 +16,23 @@ import {
 
 export class ExtensionService {
   private readonly allowlistRepository: AllowlistRepository;
+  private readonly extensionConfigRepository: ExtensionConfigRepository;
   private readonly extensionRepository: ExtensionSettingsRepository;
-  private readonly mutationConfigRepository: MutationConfigRepository;
   private readonly contentScriptClient: ContentScriptClient;
 
   constructor(
     allowlistRepository: AllowlistRepository,
+    extensionConfigRepository: ExtensionConfigRepository,
     extensionRepository: ExtensionSettingsRepository,
-    mutationConfigRepository: MutationConfigRepository,
     contentScriptClient: ContentScriptClient,
   ) {
     this.allowlistRepository = allowlistRepository;
+    this.extensionConfigRepository = extensionConfigRepository;
     this.extensionRepository = extensionRepository;
-    this.mutationConfigRepository = mutationConfigRepository;
     this.contentScriptClient = contentScriptClient;
   }
 
-  async initializeDefaults() {
+  async initializeDefaults(): Promise<void> {
     // Initialize default origins
     const origins = Object.values(PLATFORM_HOSTS)
       .flat()
@@ -40,10 +40,20 @@ export class ExtensionService {
 
     await this.allowlistRepository.addOrigins(origins);
 
-    // Initialize default mutation configs
-    await this.mutationConfigRepository.setConfigs(
-      DEFAULT_MUTATION_CONFIGS,
-    );
+    // Initialize client ID
+    if (!this.extensionConfigRepository.getClientId()) {
+      const clientId = crypto.randomUUID();
+      await this.extensionConfigRepository.setClientId(clientId);
+    }
+
+    // Initialize default extension config
+    if (!this.extensionConfigRepository.getConfig()) {
+      await this.extensionConfigRepository.setConfig({
+        configVersion: chrome.runtime.getManifest().version,
+        mutationConfigs: DEFAULT_MUTATION_CONFIGS,
+        siteBlacklist: [],
+      });
+    }
   }
 
   isMountEnabled(): boolean {
