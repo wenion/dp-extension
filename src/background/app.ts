@@ -149,7 +149,6 @@ class Application {
     new ExtensionConfigService(
       this.extensionConfigApi,
       this.extensionConfigRepository,
-      this.extensionSettingsRepository,
     );
 
   readonly notificationService =
