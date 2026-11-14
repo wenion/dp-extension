@@ -10,6 +10,10 @@ import {
 } from "../components/card";
 
 import {
+  createInput,
+} from "../components/input";
+
+import {
   createArrowUpFromLine,
 } from "../components/icons/arrowUpFromLine";
 
@@ -115,7 +119,7 @@ export function createEndConfirmation({
     });
 
   // Header
-  const header =
+  const cardHeader =
     createCardHeader({
       className:
         "flex py-2 justify-between items-center",
@@ -166,13 +170,12 @@ export function createEndConfirmation({
     tabs,
   );
 
-  header.append(
+  cardHeader.append(
     title,
     status,
   );
 
-  // Body
-  const body =
+  const cardBody =
     createCardBody({
       className: "px-4 py-0",
     });
@@ -186,7 +189,7 @@ export function createEndConfirmation({
   description.textContent =
     "Recording stops and the session uploads to the database.";
 
-  body.appendChild(
+  cardBody.appendChild(
     description,
   );
 
@@ -209,51 +212,16 @@ export function createEndConfirmation({
   label.textContent =
     "Session name";
 
-  const input =
-    document.createElement("input");
+  const input = createInput({
+    id: "session-name",
+    placeholder: "Enter session name",
+    maxLength: 100,
 
-  input.id =
-    "session-name";
-
-  input.type =
-    "text";
-
-  input.placeholder =
-    "Enter session name";
-
-  input.maxLength =
-    100;
-
-  input.className = `
-    w-full
-    h-10
-    px-3
-    text-sm
-    rounded-xl
-    border
-    border-solid
-    border-gray-300
-    bg-transparent
-    outline-none
-    transition-colors
-    placeholder:text-gray-400
-    hover:border-gray-400
-    focus:border-gray-500
-    focus:ring-1
-    focus:ring-gray-300
-  `;
-
-  input.addEventListener(
-    "input",
-    () => {
-      sessionName =
-        input.value;
+    onInput: () => {
+      sessionName = input.value;
     },
-  );
 
-  input.addEventListener(
-    "keydown",
-    (event) => {
+    onKeyDown: event => {
       event.stopPropagation();
 
       if (event.key === "Enter") {
@@ -262,19 +230,19 @@ export function createEndConfirmation({
         void handleEndSession();
       }
     },
-  );
+  });
 
   inputContainer.append(
     label,
     input,
   );
 
-  body.appendChild(
+  cardBody.appendChild(
     inputContainer,
   );
 
   // Footer
-  const footer =
+  const cardFooter =
     createCardFooter({
       className:
         "flex gap-4 justify-between items-center",
@@ -300,15 +268,15 @@ export function createEndConfirmation({
         handleEndSession,
     });
 
-  footer.append(
+  cardFooter.append(
     cancelButton,
     endButton,
   );
 
   card.append(
-    header,
-    body,
-    footer,
+    cardHeader,
+    cardBody,
+    cardFooter,
   );
 
   container.appendChild(
