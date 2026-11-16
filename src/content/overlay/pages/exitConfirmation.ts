@@ -1,47 +1,59 @@
 import {
   createButton,
-} from "../components/button";
+} from "../../components/button";
 
 import {
   createCard,
   createCardBody,
   createCardFooter,
   createCardHeader,
-} from "../components/card";
+} from "../../components/card";
 
 import {
   createArrowUpFromLine,
-} from "../components/icons/arrowUpFromLine";
+} from "../../components/icons/arrowUpFromLine";
 
 import {
   cancelSessionExitRequest,
   exitSession,
-} from "../message/backgroundClient";
+} from "../../message/backgroundClient";
 
 import type {
   ActiveSession,
 } from "@/shared/types";
 
+import type {
+  UpdatableComponentInstance,
+} from "../types";
+
 type Props = {
-  activeSession?: ActiveSession;
-  numberOfRecordingTabs: number;
-  onNotice: (
-    notice: string,
+  onError: (
+    message: string,
   ) => void;
 };
 
+type ExitConfirmationState = {
+  activeSession?: ActiveSession;
+  numberOfRecordingTabs: number;
+};
+
 export function createExitConfirmation({
-  activeSession,
-  numberOfRecordingTabs,
-  onNotice,
-}: Props): HTMLElement {
-  const getDuration = () => {
+  onError,
+}: Props): UpdatableComponentInstance<
+  ExitConfirmationState
+> {
+  const getDuration = (
+    activeSession?: ActiveSession,
+  ): string => {
     if (!activeSession?.startedAt) {
       return "00:00";
     }
 
-    const totalSeconds = Math.floor(
-      (Date.now() - activeSession.startedAt) / 1000,
+    const totalSeconds = Math.max(
+      0,
+      Math.floor(
+        (Date.now() - activeSession.startedAt) / 1000,
+      ),
     );
 
     const hours = Math.floor(
@@ -69,17 +81,22 @@ export function createExitConfirmation({
     ].join(":");
   };
 
+  /*
+   * Event handlers
+   */
+
   const handleCancelSessionExitRequest =
     async () => {
       try {
         await cancelSessionExitRequest();
       } catch (error) {
-        if (!(error instanceof Error)) {
-          throw error;
-        }
+        const message =
+          error instanceof Error
+            ? error.message
+            : String(error);
 
-        onNotice(
-          `${error.message} Please reload the page.`,
+        onError(
+          `${message} Please reload the page.`,
         );
       }
     };
@@ -89,15 +106,20 @@ export function createExitConfirmation({
       try {
         await exitSession();
       } catch (error) {
-        if (!(error instanceof Error)) {
-          throw error;
-        }
+        const message =
+          error instanceof Error
+            ? error.message
+            : String(error);
 
-        onNotice(
-          `${error.message} Please reload the page.`,
+        onError(
+          `${message} Please reload the page.`,
         );
       }
     };
+
+  /*
+   * Container
+   */
 
   const container =
     document.createElement("div");
@@ -110,7 +132,10 @@ export function createExitConfirmation({
       className: "w-80",
     });
 
-  // Header
+  /*
+   * Header
+   */
+
   const header =
     createCardHeader({
       className:
@@ -135,26 +160,13 @@ export function createExitConfirmation({
   const duration =
     document.createElement("span");
 
-  duration.textContent =
-    getDuration();
-
   const separator =
     document.createElement("span");
 
-  separator.textContent =
-    "·";
+  separator.textContent = "·";
 
   const tabs =
     document.createElement("span");
-
-  tabs.textContent =
-    numberOfRecordingTabs > 0
-      ? `${numberOfRecordingTabs} ${
-          numberOfRecordingTabs === 1
-            ? "tab"
-            : "tabs"
-        }`
-      : String(numberOfRecordingTabs);
 
   status.append(
     duration,
@@ -166,6 +178,10 @@ export function createExitConfirmation({
     title,
     status,
   );
+
+  /*
+   * Body
+   */
 
   const body =
     createCardBody({
@@ -184,6 +200,10 @@ export function createExitConfirmation({
   body.appendChild(
     description,
   );
+
+  /*
+   * Footer
+   */
 
   const footer =
     createCardFooter({
@@ -226,5 +246,44 @@ export function createExitConfirmation({
     card,
   );
 
-  return container;
+  /*
+   * Update
+   */
+
+  const update = ({
+    activeSession,
+    numberOfRecordingTabs,
+  }: ExitConfirmationState): void => {
+    duration.textContent =
+      getDuration(activeSession);
+
+    tabs.textContent =
+      numberOfRecordingTabs > 0
+        ? `${numberOfRecordingTabs} ${
+            numberOfRecordingTabs === 1
+              ? "tab"
+              : "tabs"
+          }`
+        : String(numberOfRecordingTabs);
+  };
+
+  /*
+   * Lifecycle
+   */
+
+  const mount = (
+    parent: HTMLElement,
+  ): void => {
+    parent.appendChild(container);
+  };
+
+  const unmount = (): void => {
+    container.remove();
+  };
+
+  return {
+    mount,
+    update,
+    unmount,
+  };
 }

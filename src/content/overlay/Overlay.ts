@@ -1,47 +1,49 @@
-import { render, unmount } from "./render";
 import {
-  createContainer,
-  createHost,
-  createShadowRoot,
-  injectStyle,
-  removeHost,
-} from "./dom";
+  createOverlayContent,
+} from "./overlayContent";
 
-import type { OverlayState } from "../types";
+import {
+  createShadowHost,
+} from "./shadowHost";
+
+import type {
+  OverlayContentState,
+} from "../types";
+
+import type {
+  UpdatableComponentInstance,
+} from "./types";
 
 export class Overlay {
-  private host: HTMLDivElement | null = null;
+  private host?: UpdatableComponentInstance<
+    Partial<OverlayContentState>
+  >;
 
-  show(initialState?: OverlayState) {
-    if (this.isVisible()) {
+  show(
+    state: Partial<OverlayContentState> = {},
+  ): void {
+    if (!this.host && state.mount) {
+      const content =
+        createOverlayContent(state);
+
+      const host =
+        createShadowHost(content);
+
+      host.mount(document.body);
+
+      this.host = host;
+
       return;
     }
 
-    this.host = createHost();
-
-    const shadowRoot =
-      createShadowRoot(this.host);
-
-    injectStyle(shadowRoot);
-
-    const container =
-      createContainer(shadowRoot);
-
-    render(container, initialState);
+    this.host?.update(state);
   }
 
-  hide() {
-    if (!this.isVisible()) {
-      return;
-    }
+  hide(): void {
+    const host = this.host;
 
-    unmount();
-    removeHost(this.host);
+    this.host = undefined;
 
-    this.host = null;
-  }
-
-  isVisible(): boolean {
-    return this.host !== null;
+    host?.unmount();
   }
 }

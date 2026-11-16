@@ -1,8 +1,16 @@
-const EDGE_MARGIN = 24;
+import type {
+  UpdatableComponentInstance,
+} from "./types";
 
-export function makeDraggable(
-  element: HTMLElement,
-): () => void {
+const EDGE_MARGIN = 24;
+const DRAG_THRESHOLD = 5;
+
+export function createDraggableContainer<T>(
+  content: UpdatableComponentInstance<T>,
+): UpdatableComponentInstance<T> {
+  const element =
+    document.createElement("div");
+
   let position:
     | { x: number; y: number }
     | null = null;
@@ -22,6 +30,7 @@ export function makeDraggable(
     y: 0,
   };
 
+  let isMounted = false;
   let isDragged = false;
   let isMouseDown = false;
 
@@ -129,10 +138,12 @@ export function makeDraggable(
       return;
     }
 
-    const target =
-      event.target as HTMLElement;
+    isDragged = false;
+
+    const target = event.target;
 
     if (
+      target instanceof Element &&
       target.closest(
         "input, textarea, [contenteditable='true']",
       )
@@ -141,7 +152,6 @@ export function makeDraggable(
     }
 
     isMouseDown = true;
-    isDragged = false;
 
     startPos = {
       x: event.clientX,
@@ -174,6 +184,11 @@ export function makeDraggable(
       return;
     }
 
+    if ((event.buttons & 1) === 0) {
+      handleMouseUp();
+      return;
+    }
+
     const dx = Math.abs(
       event.clientX -
         startPos.x,
@@ -186,7 +201,10 @@ export function makeDraggable(
 
     if (
       !isDragged &&
-      (dx > 5 || dy > 5)
+      (
+        dx > DRAG_THRESHOLD ||
+        dy > DRAG_THRESHOLD
+      )
     ) {
       isDragged = true;
 
@@ -242,7 +260,7 @@ export function makeDraggable(
   const handleClickCapture = (
     event: MouseEvent,
   ) => {
-    if (!isDragged) {
+    if (!isDragged || event.detail === 0) {
       return;
     }
 
@@ -257,39 +275,68 @@ export function makeDraggable(
   };
 
   const resizeObserver =
-    new ResizeObserver(() => {
-      clampCurrentPosition();
-    });
+    new ResizeObserver(handleResize);
 
-  resizeObserver.observe(element);
+  const mount = (
+    parent: HTMLElement,
+  ): void => {
+    if (isMounted) {
+      return;
+    }
 
-  element.addEventListener(
-    "mousedown",
-    handleMouseDown,
-  );
+    parent.appendChild(element);
 
-  element.addEventListener(
-    "click",
-    handleClickCapture,
-    true,
-  );
+    content.mount(element);
 
-  window.addEventListener(
-    "mousemove",
-    handleMouseMove,
-  );
+    element.addEventListener(
+      "mousedown",
+      handleMouseDown,
+    );
 
-  window.addEventListener(
-    "mouseup",
-    handleMouseUp,
-  );
+    element.addEventListener(
+      "click",
+      handleClickCapture,
+      true,
+    );
 
-  window.addEventListener(
-    "resize",
-    handleResize,
-  );
+    window.addEventListener(
+      "mousemove",
+      handleMouseMove,
+    );
 
-  return () => {
+    window.addEventListener(
+      "mouseup",
+      handleMouseUp,
+    );
+
+    window.addEventListener(
+      "resize",
+      handleResize,
+    );
+
+    window.addEventListener(
+      "blur",
+      handleMouseUp,
+    );
+
+    resizeObserver.observe(element);
+
+    isMounted = true;
+  };
+
+  const update = (
+    state: T,
+  ): void => {
+    content.update(state);
+  };
+
+  const unmount = () => {
+    if (!isMounted) {
+      return;
+    }
+
+    content.unmount();
+
     element.removeEventListener(
       "mousedown",
       handleMouseDown,
@@ -316,6 +363,32 @@ export function makeDraggable(
       handleResize,
     );
 
+    window.removeEventListener(
+      "blur",
+      handleMouseUp,
+    );
+
     resizeObserver.disconnect();
+
+    isMouseDown = false;
+    isDragged = false;
+
+    element.classList.remove(
+      "cursor-grabbing",
+    );
+
+    element.classList.add(
+      "cursor-grab",
+    );
+
+    element.remove();
+
+    isMounted = false;
+  };
+
+  return {
+    mount,
+    update,
+    unmount,
   };
 }

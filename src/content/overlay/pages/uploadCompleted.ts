@@ -1,42 +1,47 @@
 import {
   createButton,
-} from "../components/button";
+} from "../../components/button";
 
 import {
   createCard,
   createCardBody,
   createCardFooter,
   createCardHeader,
-} from "../components/card";
+} from "../../components/card";
 
 import {
   createCircleCheck,
-} from "../components/icons/circleCheck";
+} from "../../components/icons/circleCheck";
 
 import {
   completeUploadedSession,
-} from "../message/backgroundClient";
+} from "../../message/backgroundClient";
+
+import type {
+  ComponentInstance,
+} from "../types";
 
 type Props = {
-  onNotice: (
-    notice: string,
+  onError: (
+    message: string,
   ) => void;
 };
 
 export function createUploadCompleted({
-  onNotice,
-}: Props): HTMLElement {
+  onError,
+}: Props): ComponentInstance {
   const handleCompleteUploadedSession =
     async () => {
       try {
         await completeUploadedSession();
       } catch (error) {
-        if (!(error instanceof Error)) {
-          throw error;
-        }
+        const message =
+          error instanceof Error
+            ? error.message
+            : String(error);
 
-        onNotice(
-          `${error.message} Please reload the page.`,
+        onError(
+          `${message} Please reload the page.`,
         );
       }
     };
@@ -142,5 +147,22 @@ export function createUploadCompleted({
     card,
   );
 
-  return container;
+  /*
+   * Lifecycle
+   */
+
+  const mount = (
+    parent: HTMLElement,
+  ): void => {
+    parent.appendChild(container);
+  };
+
+  const unmount = (): void => {
+    container.remove();
+  };
+
+  return {
+    mount,
+    unmount,
+  };
 }

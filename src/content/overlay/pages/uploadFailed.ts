@@ -1,42 +1,47 @@
 import {
   createButton,
-} from "../components/button";
+} from "../../components/button";
 
 import {
   createCard,
   createCardBody,
   createCardFooter,
   createCardHeader,
-} from "../components/card";
+} from "../../components/card";
 
 import {
   createTriangleExclamation,
-} from "../components/icons/triangleExclamation";
+} from "../../components/icons/triangleExclamation";
 
 import {
   completeUploadFailedSession,
-} from "../message/backgroundClient";
+} from "../../message/backgroundClient";
+
+import type {
+  ComponentInstance,
+} from "../types";
 
 type Props = {
-  onNotice: (
-    notice: string,
+  onError: (
+    message: string,
   ) => void;
 };
 
 export function createUploadFailed({
-  onNotice,
-}: Props): HTMLElement {
+  onError,
+}: Props): ComponentInstance {
   const handleCompleteUploadFailedSession =
     async () => {
       try {
         await completeUploadFailedSession();
       } catch (error) {
-        if (!(error instanceof Error)) {
-          throw error;
-        }
+        const message =
+          error instanceof Error
+            ? error.message
+            : String(error);
 
-        onNotice(
-          `${error.message} Please reload the page.`,
+        onError(
+          `${message} Please reload the page.`,
         );
       }
     };
@@ -142,5 +147,22 @@ export function createUploadFailed({
     card,
   );
 
-  return container;
+  /*
+   * Lifecycle
+   */
+
+  const mount = (
+    parent: HTMLElement,
+  ): void => {
+    parent.appendChild(container);
+  };
+
+  const unmount = (): void => {
+    container.remove();
+  };
+
+  return {
+    mount,
+    unmount,
+  };
 }

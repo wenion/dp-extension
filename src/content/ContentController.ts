@@ -4,14 +4,25 @@ import {
 } from "./message/backgroundClient";
 
 import type {
-  ContentState,
-  Session,
+  ActiveSession,
   TabState,
 } from "@/shared/types";
 
-import type { ContentStore } from "./ContentState";
-import type { Site } from "./capture/Site";
-import type { Overlay } from "./overlay/Overlay";
+import type {
+  ContentStore,
+} from "./ContentStore";
+
+import type {
+  Site,
+} from "./capture/Site";
+
+import type {
+  Overlay,
+} from "./overlay/Overlay";
+
+import type {
+  ContentStoreState,
+} from "./types";
 
 export class ContentController {
   private readonly store: ContentStore;
@@ -28,92 +39,125 @@ export class ContentController {
     this.site = site;
   }
 
-  async initialize(
-    state: ContentState,
-  ): Promise<void> {
+  initialize(
+    state: ContentStoreState,
+  ): void {
     this.store.initialize(state);
 
-    this.updateOverlay();
-    await this.updateSite();
+    const mounted =
+      this.store.isMounted();
+
+    if (mounted) {
+      this.overlay.show(
+        this.store.getState(),
+      );
+    } else {
+      this.overlay.hide();
+    }
+
+    this.updateCapture();
   }
 
-  setMount(
-    mounted: boolean,
+  toggleOverlay(
+    visible: boolean,
   ): void {
-    this.store.setMount(mounted);
+    this.store.update({
+      mount: visible,
+    });
 
-    this.updateOverlay();
+    if (visible) {
+      this.overlay.show(
+        this.store.getState(),
+      );
+    }
+    else {
+      this.overlay.hide();
+    }
   }
 
-  showError(error: unknown) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : String(error);
+  setActiveSession(
+    session?: ActiveSession,
+  ): void {
+    this.store.update({
+      activeSession: session,
+    });
 
+    this.overlay.show({
+      activeSession: session,
+    });
+
+    this.updateCapture();
+  }
+
+  setTabs(
+    tabs: readonly TabState[],
+  ): void {
+    this.store.update({
+      tabs,
+    });
+
+    this.overlay.show({
+      tabs,
+    });
+
+    this.updateCapture();
+  }
+
+  showNotice(
+    message?: string,
+  ) {
     this.overlay.show({
       notice: message,
     });
   }
 
-  async setActiveSession(
-    session?: Session,
-  ): Promise<void> {
-    this.store.setActiveSession(session);
+  showError(
+    error: unknown,
+  ): void {
+    const message =
+      error instanceof Error
+        ? error.message
+        : String(error);
 
-    await this.updateSite();
+    this.showNotice(message);
   }
 
-  async setTabs(
-    tabs: readonly TabState[],
-  ): Promise<void> {
-    this.store.setTabs(tabs);
+  private updateCapture(): void {
+    try {
+      const session =
+        this.store.getActiveSession();
 
-    await this.updateSite();
-  }
+      const tab =
+        this.store.getTab();
 
-  private updateOverlay(): void {
-    this.store.isMounted()
-      ? this.overlay.show(this.store.getState())
-      : this.overlay.hide();
-  }
+      const config =
+        this.store.getMutationConfig();
 
-  private async updateSite(): Promise<void> {
-    const session =
-      this.store.getActiveSession();
-
-    const tab =
-      this.store.getTab();
-
-    const config =
-      this.store.getMutationConfig();
-
-    if (
-      session &&
-      tab?.recordingScope === "recording"
-    ) {
       if (
-        this.site.start(
-          tab.url,
-          config,
-        )
+        session &&
+        tab?.recordingScope === "recording"
       ) {
-        try {
-          await captureStarted();
-        } catch (error) {
-          this.showError(error);
+        if (
+          this.site.start(
+            tab.url,
+            config,
+          )
+        ) {
+          void captureStarted().catch(
+            error => this.showError(error),
+          );
         }
+
+        return;
       }
 
-      return;
-    }
-
-    if (this.site.stop()) {
-      try {
-        await captureStopped();
-      } catch (error) {
-        this.showError(error);
+      if (this.site.stop()) {
+        void captureStopped().catch(
+          error => this.showError(error),
+        );
       }
+    } catch (error) {
+      this.showError(error);
     }
   }
 }

@@ -1,53 +1,63 @@
 import {
   createButton,
-} from "../components/button";
+} from "../../components/button";
 
 import {
   createCard,
   createCardBody,
   createCardFooter,
   createCardHeader,
-} from "../components/card";
+} from "../../components/card";
 
 import {
   createInput,
-} from "../components/input";
+} from "../../components/input";
 
 import {
   createArrowUpFromLine,
-} from "../components/icons/arrowUpFromLine";
+} from "../../components/icons/arrowUpFromLine";
 
 import {
   cancelSessionEndRequest,
   endSession,
-} from "../message/backgroundClient";
+} from "../../message/backgroundClient";
 
 import type {
   ActiveSession,
 } from "@/shared/types";
 
+import type {
+  UpdatableComponentInstance,
+} from "../types";
+
 type Props = {
+  onError: (message: string) => void;
+};
+
+type EndConfirmationState = {
   activeSession?: ActiveSession;
   numberOfRecordingTabs: number;
-  onNotice: (
-    notice: string,
-  ) => void;
 };
 
 export function createEndConfirmation({
-  activeSession,
-  numberOfRecordingTabs,
-  onNotice,
-}: Props): HTMLElement {
+  onError,
+}: Props): UpdatableComponentInstance<
+  EndConfirmationState
+> {
   let sessionName = "";
 
-  const getDuration = () => {
+  const getDuration = (
+    activeSession?: ActiveSession,
+  ): string => {
     if (!activeSession?.startedAt) {
       return "00:00";
     }
 
-    const totalSeconds = Math.floor(
-      (Date.now() - activeSession.startedAt) / 1000,
+    const totalSeconds = Math.max(
+      0,
+      Math.floor(
+        (Date.now() - activeSession.startedAt) / 1000,
+      ),
     );
 
     const hours = Math.floor(
@@ -84,7 +94,7 @@ export function createEndConfirmation({
           throw error;
         }
 
-        onNotice(
+        onError(
           `${error.message} Please reload the page.`,
         );
       }
@@ -101,7 +111,7 @@ export function createEndConfirmation({
           throw error;
         }
 
-        onNotice(
+        onError(
           `${error.message} Please reload the page.`,
         );
       }
@@ -118,7 +128,10 @@ export function createEndConfirmation({
       className: "w-80",
     });
 
-  // Header
+  /*
+   * Header
+   */
+
   const cardHeader =
     createCardHeader({
       className:
@@ -143,26 +156,13 @@ export function createEndConfirmation({
   const duration =
     document.createElement("span");
 
-  duration.textContent =
-    getDuration();
-
   const separator =
     document.createElement("span");
 
-  separator.textContent =
-    "·";
+  separator.textContent = "·";
 
   const tabs =
     document.createElement("span");
-
-  tabs.textContent =
-    numberOfRecordingTabs > 0
-      ? `${numberOfRecordingTabs} ${
-          numberOfRecordingTabs === 1
-            ? "tab"
-            : "tabs"
-        }`
-      : String(numberOfRecordingTabs);
 
   status.append(
     duration,
@@ -174,6 +174,10 @@ export function createEndConfirmation({
     title,
     status,
   );
+
+  /*
+   * Body
+   */
 
   const cardBody =
     createCardBody({
@@ -193,7 +197,10 @@ export function createEndConfirmation({
     description,
   );
 
-  // Session name
+  /*
+   * Session name
+   */
+
   const inputContainer =
     document.createElement("div");
 
@@ -241,7 +248,10 @@ export function createEndConfirmation({
     inputContainer,
   );
 
-  // Footer
+  /*
+   * Footer
+   */
+
   const cardFooter =
     createCardFooter({
       className:
@@ -279,9 +289,46 @@ export function createEndConfirmation({
     cardFooter,
   );
 
-  container.appendChild(
-    card,
-  );
+  container.appendChild(card);
 
-  return container;
+  /*
+   * Update
+   */
+
+  const update = ({
+    activeSession,
+    numberOfRecordingTabs,
+  }: EndConfirmationState): void => {
+    duration.textContent =
+      getDuration(activeSession);
+
+    tabs.textContent =
+      numberOfRecordingTabs > 0
+        ? `${numberOfRecordingTabs} ${
+            numberOfRecordingTabs === 1
+              ? "tab"
+              : "tabs"
+          }`
+        : String(numberOfRecordingTabs);
+  };
+
+  /*
+   * Lifecycle
+   */
+
+  const mount = (
+    parent: HTMLElement,
+  ): void => {
+    parent.appendChild(container);
+  };
+
+  const unmount = (): void => {
+    container.remove();
+  };
+
+  return {
+    mount,
+    update,
+    unmount,
+  };
 }

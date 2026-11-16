@@ -1,16 +1,14 @@
-// overlay/state.ts
-
 import type {
   PanelPage,
   TabState,
 } from "@/shared/types";
 
 import type {
-  OverlayState,
+  OverlayContentState,
 } from "../types";
 
 export function getCurrentTab(
-  state: OverlayState,
+  state: OverlayContentState,
 ): TabState | undefined {
   return state.tabs?.find(
     tab => tab.tabId === state.tabId,
@@ -18,7 +16,7 @@ export function getCurrentTab(
 }
 
 export function getNumberOfRecordingTabs(
-  state: OverlayState,
+  state: OverlayContentState,
 ): number {
   return state.tabs?.filter(
     tab =>
@@ -27,7 +25,7 @@ export function getNumberOfRecordingTabs(
 }
 
 export function getPage(
-  state: OverlayState,
+  state: OverlayContentState,
 ): PanelPage {
   if (state.notice) {
     return "notice";

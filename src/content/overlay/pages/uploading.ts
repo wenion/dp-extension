@@ -2,13 +2,17 @@ import {
   createCard,
   createCardBody,
   createCardHeader,
-} from "../components/card";
+} from "../../components/card";
 
 import {
   createSpinner,
-} from "../components/spinner";
+} from "../../components/spinner";
 
-export function createUploading(): HTMLElement {
+import type {
+  ComponentInstance,
+} from "../types";
+
+export function createUploading(): ComponentInstance {
   const container =
     document.createElement("div");
 
@@ -90,5 +94,22 @@ export function createUploading(): HTMLElement {
     card,
   );
 
-  return container;
+  /*
+   * Lifecycle
+   */
+
+  const mount = (
+    parent: HTMLElement,
+  ): void => {
+    parent.appendChild(container);
+  };
+
+  const unmount = (): void => {
+    container.remove();
+  };
+
+  return {
+    mount,
+    unmount,
+  };
 }

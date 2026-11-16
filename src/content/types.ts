@@ -3,6 +3,10 @@ import type {
   TabState,
 } from "@/shared/types";
 
+import type {
+  MutationConfig,
+} from "@/shared/mutation-config";
+
 export type DialogState = {
   message: string;
 
@@ -17,10 +21,16 @@ export interface OverlayState {
   activeSession?: ActiveSession;
   tabs?: readonly TabState[];
   tabId?: number;
-  notice?: string;
+  mount?: boolean;
 }
 
 export interface ContentStoreState
   extends OverlayState {
-    mount?: boolean;
-  }
+  config?: MutationConfig;
+}
+
+export interface OverlayContentState
+  extends OverlayState {
+  dialog?: DialogState;
+  notice?: string;
+}

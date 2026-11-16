@@ -2,7 +2,7 @@ import { connect } from "./message/backgroundClient";
 import { startBackgroundListener } from "./message/backgroundListener";
 
 import { ContentController } from "./ContentController";
-import { ContentStore } from "./ContentState";
+import { ContentStore } from "./ContentStore";
 import { Overlay } from "./overlay/Overlay";
 import { Site } from "./capture/Site";
 

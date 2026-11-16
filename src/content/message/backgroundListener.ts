@@ -4,7 +4,6 @@ import type {
   BackgroundEvent,
 } from "@/shared/messaging/backgroundProtocol";
 
-
 export function startBackgroundListener(
   contentController: ContentController,
 ): void {
@@ -12,7 +11,7 @@ export function startBackgroundListener(
     (msg: BackgroundEvent) => {
       switch (msg.type) {
         case "MOUNT/UPDATED":
-          contentController.setMount(msg.payload.mounted);
+          contentController.toggleOverlay(msg.payload.mounted);
           return;
 
         case "SESSION/UPDATED":
@@ -21,6 +20,10 @@ export function startBackgroundListener(
 
         case "TABS/UPDATED":
           contentController.setTabs(msg.payload);
+          return;
+
+        case "NOTICE/SHOW":
+          contentController.showNotice(msg.payload);
           return;
 
         case "PING":

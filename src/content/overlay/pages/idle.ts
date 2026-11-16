@@ -1,24 +1,28 @@
 import {
   createButton,
-} from "../components/button";
+} from "../../components/button";
 
 import {
   createTriangleRightFill,
-} from "../components/icons/triangleRightFill";
+} from "../../components/icons/triangleRightFill";
 
 import {
   startSession,
-} from "../message/backgroundClient";
+} from "../../message/backgroundClient";
+
+import type {
+  ComponentInstance,
+} from "../types";
 
 type Props = {
-  onNotice: (
-    notice: string,
+  onError: (
+    message: string,
   ) => void;
 };
 
 export function createIdle({
-  onNotice,
-}: Props): HTMLElement {
+  onError,
+}: Props): ComponentInstance {
   const container =
     document.createElement("div");
 
@@ -30,12 +34,13 @@ export function createIdle({
       try {
         await startSession();
       } catch (error) {
-        if (!(error instanceof Error)) {
-          throw error;
-        }
+        const message =
+          error instanceof Error
+            ? error.message
+            : String(error);
 
-        onNotice(
-          `${error.message} Please reload the page.`,
+        onError(
+          `${message} Please reload the page.`,
         );
       }
     };
@@ -43,10 +48,13 @@ export function createIdle({
   const button =
     createButton({
       text: "Start session",
+
       startContent:
         createTriangleRightFill(),
+
       className:
         "bg-white hover:bg-gray-50 active:bg-gray-100 shadow-md",
+
       onPress:
         handleStartSession,
     });
@@ -55,5 +63,18 @@ export function createIdle({
     button,
   );
 
-  return container;
+  const mount = (
+    parent: HTMLElement,
+  ): void => {
+    parent.appendChild(container);
+  };
+
+  const unmount = (): void => {
+    container.remove();
+  };
+
+  return {
+    mount,
+    unmount,
+  };
 }
