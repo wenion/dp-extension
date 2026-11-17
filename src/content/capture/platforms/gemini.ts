@@ -41,6 +41,11 @@ export const geminiPlatform = {
           createGeminiMutationListener(
             config,
             async trace => {
+              // Notify capture activity.
+              overlay?.show({
+                captureActivity: true,
+              });
+
               try {
                 await sendUserTrace(trace);
               } catch (error) {

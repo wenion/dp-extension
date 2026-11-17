@@ -1,6 +1,6 @@
 import {
-  createOverlayContent,
-} from "./overlayContent";
+  createShadowHostContent,
+} from "./shadowHostContent";
 
 import {
   createShadowHost,
@@ -24,7 +24,7 @@ export class Overlay {
   ): void {
     if (!this.host && state.mount) {
       const content =
-        createOverlayContent(state);
+        createShadowHostContent(state);
 
       const host =
         createShadowHost(content);

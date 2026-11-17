@@ -3,6 +3,10 @@ import {
 } from "../../components/button";
 
 import {
+  createCaptureIndicator,
+} from "../../components/captureIndicator";
+
+import {
   createCard,
   createCardBody,
   createCardFooter,
@@ -16,10 +20,6 @@ import {
 import {
   createChevronDown,
 } from "../../components/icons/chevronDown";
-
-import {
-  createCircleFill,
-} from "../../components/icons/circleFill";
 
 import {
   createEye,
@@ -88,6 +88,7 @@ type Props = {
 
 type ExpandedState = {
   activeSession?: ActiveSession;
+  captureActivity?: boolean;
   currentTab?: TabState;
   numberOfRecordingTabs: number;
 };
@@ -289,14 +290,14 @@ export function createExpanded({
   status.className =
     "flex gap-x-2 items-center";
 
-  const statusIcon =
-    document.createElement("span");
+  const captureIndicator =
+    createCaptureIndicator();
 
   const statusText =
     document.createElement("p");
 
   status.append(
-    statusIcon,
+    captureIndicator.element,
     statusText,
   );
 
@@ -499,7 +500,12 @@ export function createExpanded({
   const update = (
     nextState: ExpandedState,
   ): void => {
-    state = nextState;
+    const {
+      captureActivity,
+      ...rest
+    } = nextState;
+
+    state = rest;
 
     const {
       activeSession,
@@ -511,20 +517,25 @@ export function createExpanded({
       activeSession?.captureState ===
       "recording";
 
+    const isCaptureEnabled =
+      isRecording &&
+      currentTab?.recordingScope === "recording" &&
+      currentTab.connected === true;
+
     /*
      * Recording status
      */
+
+    captureIndicator.update({
+      isRecording,
+      isCaptureEnabled,
+      captureActivity,
+    });
 
     status.className =
       isRecording
         ? "flex gap-x-2 items-center text-red-700"
         : "flex gap-x-2 items-center text-amber-700";
-
-    statusIcon.replaceChildren(
-      isRecording
-        ? createCircleFill()
-        : createPauseFill(),
-    );
 
     statusText.textContent =
       isRecording
@@ -656,6 +667,8 @@ export function createExpanded({
   };
 
   const unmount = (): void => {
+    captureIndicator.reset();
+
     container.remove();
   };
 

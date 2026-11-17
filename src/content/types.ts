@@ -31,6 +31,7 @@ export interface ContentStoreState
 
 export interface OverlayContentState
   extends OverlayState {
+  captureActivity?: boolean;
   dialog?: DialogState;
   notice?: string;
 }

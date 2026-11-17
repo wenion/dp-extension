@@ -19,11 +19,17 @@ import type {
   UpdatableComponentInstance,
 } from "./types";
 
-export function createOverlayContent(
-  state: Partial<OverlayContentState>,
+export function createShadowHostContent(
+  initialState: Partial<OverlayContentState>,
 ): UpdatableComponentInstance<
   Partial<OverlayContentState>
 > {
+  const {
+    captureActivity: _,
+    ...rest
+  } = initialState;
+
+  let state = rest;
   let isMounted = false;
 
   /*
@@ -57,7 +63,7 @@ export function createOverlayContent(
    * Components
    */
 
-  const draggable =
+  const puck =
     createDraggableContainer(
       createPuck({
         onError,
@@ -76,16 +82,24 @@ export function createOverlayContent(
   const update = (
     nextState: Partial<OverlayContentState>,
   ): void => {
+    const {
+      captureActivity,
+      ...rest
+    } = nextState;
+
     state = {
       ...state,
-      ...nextState,
+      ...rest,
     };
 
     if (!isMounted) {
       return;
     }
 
-    draggable.update(state);
+    puck.update({
+      ...state,
+      captureActivity,
+    });
 
     popup.update(state.dialog);
   };
@@ -101,12 +115,12 @@ export function createOverlayContent(
       return;
     }
 
-    draggable.mount(parent);
+    puck.mount(parent);
     popup.mount(parent);
 
     isMounted = true;
 
-    draggable.update(state);
+    puck.update(state);
     popup.update(state.dialog);
   };
 
@@ -118,7 +132,7 @@ export function createOverlayContent(
     isMounted = false;
 
     popup.unmount();
-    draggable.unmount();
+    puck.unmount();
   };
 
   return {

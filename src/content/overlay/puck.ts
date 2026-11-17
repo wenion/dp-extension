@@ -119,6 +119,9 @@ export function createPuck({
               activeSession:
                 state.activeSession,
 
+              captureActivity:
+                state.captureActivity,
+
               currentTab:
                 getCurrentTab(state),
 
@@ -143,6 +146,9 @@ export function createPuck({
             component.update({
               activeSession:
                 state.activeSession,
+
+              captureActivity:
+                state.captureActivity,
 
               currentTab:
                 getCurrentTab(state),

@@ -3,8 +3,8 @@ import {
 } from "../../components/button";
 
 import {
-  createCircleFill,
-} from "../../components/icons/circleFill";
+  createCaptureIndicator,
+} from "../../components/captureIndicator";
 
 import {
   createEye,
@@ -17,10 +17,6 @@ import {
 import {
   createEyeSlash,
 } from "../../components/icons/eyeSlash";
-
-import {
-  createPauseFill,
-} from "../../components/icons/pauseFill";
 
 import {
   expandPanel,
@@ -41,6 +37,7 @@ type Props = {
 
 type CollapsedState = {
   activeSession?: ActiveSession;
+  captureActivity?: boolean;
   currentTab?: TabState;
   numberOfRecordingTabs: number;
 };
@@ -53,6 +50,10 @@ export function createCollapsed({
 
   container.className =
     "flex items-center justify-center";
+
+  /*
+   * Event handlers
+   */
 
   const handleExpandPanel =
     async () => {
@@ -67,8 +68,12 @@ export function createCollapsed({
       }
     };
 
-  const captureStatus =
-    document.createElement("span");
+  /*
+   * Components
+   */
+
+  const captureIndicator =
+    createCaptureIndicator();
 
   const scope =
     document.createElement("span");
@@ -86,35 +91,44 @@ export function createCollapsed({
     });
 
   button.append(
-    captureStatus,
+    captureIndicator.element,
     scope,
     tabCount,
   );
 
   container.appendChild(button);
 
+  /*
+   * Update
+   */
+
   const update = ({
     activeSession,
+    captureActivity,
     currentTab,
     numberOfRecordingTabs,
   }: CollapsedState): void => {
     const isRecording =
       activeSession?.captureState === "recording";
 
-    const statusIcon =
-      isRecording
-        ? createCircleFill()
-        : createPauseFill();
+    const isCaptureEnabled =
+      isRecording &&
+      currentTab?.recordingScope === "recording" &&
+      currentTab.connected === true;
 
-    statusIcon.classList.add(
-      isRecording
-        ? "text-red-700"
-        : "text-amber-700",
-    );
+    /*
+     * Capture status
+     */
 
-    captureStatus.replaceChildren(
-      statusIcon,
-    );
+    captureIndicator.update({
+      isRecording,
+      isCaptureEnabled,
+      captureActivity,
+    });
+
+    /*
+     * Recording scope
+     */
 
     let scopeIcon: SVGSVGElement;
 
@@ -136,9 +150,17 @@ export function createCollapsed({
       scopeIcon,
     );
 
+    /*
+     * Tab count
+     */
+
     tabCount.textContent =
       String(numberOfRecordingTabs);
   };
+
+  /*
+   * Lifecycle
+   */
 
   const mount = (
     parent: HTMLElement,
@@ -147,6 +169,8 @@ export function createCollapsed({
   };
 
   const unmount = (): void => {
+    captureIndicator.reset();
+
     container.remove();
   };
 

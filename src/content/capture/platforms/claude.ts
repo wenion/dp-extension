@@ -38,6 +38,11 @@ export const claudePlatform = {
           createClaudeMutationListener(
             config,
             async trace => {
+              // Notify capture activity.
+              overlay?.show({
+                captureActivity: true,
+              });
+
               try {
                 await sendUserTrace(trace);
               } catch (error) {

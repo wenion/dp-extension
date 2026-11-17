@@ -164,7 +164,7 @@ export class ContentController {
         tab.connected &&
         tab.url
       ) {
-        if (this.site.start(tab.url, config)) {
+        if (this.site.start(tab.url, config, this.overlay)) {
           void captureStarted().catch(
             error => this.showError(error),
           );

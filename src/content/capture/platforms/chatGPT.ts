@@ -38,12 +38,18 @@ export const chatgptPlatform = {
           createChatGPTMutationListener(
             config,
             async trace => {
+              // Notify capture activity.
+              overlay?.show({
+                captureActivity: true,
+              });
+
               try {
                 await sendUserTrace(trace);
               } catch (error) {
                   if (!(error instanceof Error)) {
                     throw error;
                   }
+
                 overlay?.show({
                   notice: `${error.message} Please reload the page.`,
                 });
