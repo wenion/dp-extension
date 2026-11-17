@@ -47,12 +47,14 @@ export class TabsService {
     }
   }
 
-  async initializeTab(
+  async upsertTab(
     tabId: number,
     url: string,
     windowId?: number,
     title?: string,
   ): Promise<TabState> {
+    const existing = this.getTab(tabId);
+
     const { protocol, origin } = new URL(url);
 
     const isSupported =
@@ -74,15 +76,16 @@ export class TabsService {
     const now = Date.now();
 
     const tab: TabState = {
+      ...existing,
       tabId,
       url,
-      windowId,
-      title,
+      windowId: windowId ?? existing?.windowId,
+      title: title ?? existing?.title,
       origin,
       googleDocId,
       recordingScope,
       connected,
-      createdAt: now,
+      createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
 

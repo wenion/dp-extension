@@ -52,16 +52,19 @@ export class CaptureController {
     tabId: number,
   ): Promise<void> {
     const tab =
-      this.tabsService.getTab(
-        tabId,
-    );
+      this.tabsService.getTab(tabId);
 
-    if (tab && tab.googleDocId) {
-      await this.googleDocsService.init(
-        tabId,
-        tab.googleDocId,
-      );
+    if (
+      !tab?.connected ||
+      !tab.googleDocId
+    ) {
+      return;
     }
+
+    await this.googleDocsService.init(
+      tabId,
+      tab.googleDocId,
+    );
   }
 
   async onCaptureStopped(
@@ -73,6 +76,25 @@ export class CaptureController {
 
     await this.googleDocsService.remove(
       tabId,
+    );
+  }
+
+  async onUrlChanged(
+    tabId: number,
+  ): Promise<void> {
+    const tab =
+      this.tabsService.getTab(tabId);
+
+    if (
+      !tab?.connected ||
+      !tab.googleDocId
+    ) {
+      return;
+    }
+
+    await this.googleDocsService.init(
+      tabId,
+      tab.googleDocId,
     );
   }
 

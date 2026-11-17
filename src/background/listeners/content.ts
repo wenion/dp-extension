@@ -158,6 +158,12 @@ async function routeContentEvent(
       );
       return;
 
+    case "CAPTURE/URL_CHANGED":
+      await captureController.onUrlChanged(
+        tabId,
+      );
+      return;
+
     case "SESSION/START":
       await extensionController.startRecording();
       return;

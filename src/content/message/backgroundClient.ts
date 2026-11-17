@@ -38,6 +38,13 @@ export function captureStopped() {
   });
 }
 
+export function captureUrlChanged() {
+  return sendContentMessage({
+    type: "CAPTURE/URL_CHANGED",
+    source: "CONTENT",
+  });
+}
+
 export function startSession() {
   return sendContentMessage({
     type: "SESSION/START",

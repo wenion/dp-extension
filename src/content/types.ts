@@ -34,3 +34,21 @@ export interface OverlayContentState
   dialog?: DialogState;
   notice?: string;
 }
+
+export type StateChange<T> = {
+  previous: T;
+  current: T;
+};
+
+export type StateChanges<T> = {
+  [K in keyof T]?: StateChange<T[K]>;
+};
+
+export type TabChanges = Partial<
+  Record<number, StateChanges<Partial<TabState>>>
+>;
+
+export type ContentStoreChanges =
+  StateChanges<Omit<ContentStoreState, "tabs">> & {
+    tabs?: TabChanges;
+  };

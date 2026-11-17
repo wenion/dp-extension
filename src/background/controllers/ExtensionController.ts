@@ -535,7 +535,7 @@ export class ExtensionController {
     windowId?: number,
     title?: string,
   ) {
-    await this.tabsService.initializeTab(
+    await this.tabsService.upsertTab(
       tabId,
       url,
       windowId,
@@ -571,7 +571,7 @@ export class ExtensionController {
     const windowId = chromeTab.windowId;
     const title = chromeTab.title;
 
-    await this.tabsService.initializeTab(
+    await this.tabsService.upsertTab(
       tabId,
       url,
       windowId,
@@ -648,7 +648,7 @@ export class ExtensionController {
       }
 
       if (chromeTab.url && chromeTab.url !== tab.url) {
-        await this.tabsService.initializeTab(
+        await this.tabsService.upsertTab(
           tab.tabId,
           chromeTab.url,
           chromeTab.windowId,

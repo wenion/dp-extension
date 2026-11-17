@@ -1,6 +1,7 @@
 import {
   captureStarted,
   captureStopped,
+  captureUrlChanged,
 } from "./message/backgroundClient";
 
 import type {
@@ -21,6 +22,7 @@ import type {
 } from "./overlay/Overlay";
 
 import type {
+  ContentStoreChanges,
   ContentStoreState,
 } from "./types";
 
@@ -42,12 +44,10 @@ export class ContentController {
   initialize(
     state: ContentStoreState,
   ): void {
-    this.store.initialize(state);
+    const changes =
+      this.store.initialize(state);
 
-    const mounted =
-      this.store.isMounted();
-
-    if (mounted) {
+    if (this.store.isMounted()) {
       this.overlay.show(
         this.store.getState(),
       );
@@ -55,7 +55,7 @@ export class ContentController {
       this.overlay.hide();
     }
 
-    this.updateCapture();
+    this.handleStoreChanges(changes);
   }
 
   toggleOverlay(
@@ -78,7 +78,7 @@ export class ContentController {
   setActiveSession(
     session?: ActiveSession,
   ): void {
-    this.store.update({
+    const changes = this.store.update({
       activeSession: session,
     });
 
@@ -86,13 +86,13 @@ export class ContentController {
       activeSession: session,
     });
 
-    this.updateCapture();
+    this.handleStoreChanges(changes);
   }
 
   setTabs(
     tabs: readonly TabState[],
   ): void {
-    this.store.update({
+    const changes = this.store.update({
       tabs,
     });
 
@@ -100,7 +100,7 @@ export class ContentController {
       tabs,
     });
 
-    this.updateCapture();
+    this.handleStoreChanges(changes);
   }
 
   showNotice(
@@ -122,40 +122,78 @@ export class ContentController {
     this.showNotice(message);
   }
 
-  private updateCapture(): void {
+  private handleStoreChanges(
+    changes: ContentStoreChanges,
+  ): void {
     try {
-      const session =
-        this.store.getActiveSession();
+      const tabId =
+        this.store.getTabId();
 
       const tab =
         this.store.getTab();
 
+      const activeSession =
+        this.store.getActiveSession();
+
       const config =
         this.store.getMutationConfig();
 
+      const tabChanges =
+        tabId !== undefined
+          ? changes.tabs?.[tabId]
+          : undefined;
+
+      if (tab?.url !== location.href) {
+        return;
+      }
+
+      // 1. Stop capture.
       if (
-        session &&
-        tab?.recordingScope === "recording"
+        !activeSession ||
+        tab?.recordingScope !== "recording"
       ) {
-        if (
-          this.site.start(
-            tab.url,
-            config,
-          )
-        ) {
+        if (this.site.stop()) {
+          void captureStopped().catch(
+            error => this.showError(error),
+          );
+        }
+      }
+
+      // 2. Start capture.
+      else if (
+        tab.connected &&
+        tab.url
+      ) {
+        if (this.site.start(tab.url, config)) {
           void captureStarted().catch(
             error => this.showError(error),
           );
         }
-
-        return;
       }
 
-      if (this.site.stop()) {
-        void captureStopped().catch(
+      // 3. Notify URL changes.
+      const urlChange =
+        tabChanges?.url;
+
+      const previousTabExists =
+        tabChanges?.tabId
+          ? tabChanges.tabId.previous !== undefined
+          : tab !== undefined;
+
+      if (
+        activeSession &&
+        tab?.recordingScope === "recording" &&
+        tab?.connected &&
+        previousTabExists &&
+        urlChange &&
+        urlChange.previous !== urlChange.current &&
+        tab.updatedAt !== tab.createdAt
+      ) {
+        void captureUrlChanged().catch(
           error => this.showError(error),
         );
       }
+
     } catch (error) {
       this.showError(error);
     }

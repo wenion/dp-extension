@@ -27,6 +27,11 @@ export interface ContentProtocol {
     response: void;
   };
 
+  "CAPTURE/URL_CHANGED": {
+    request: void;
+    response: void;
+  };
+
   "SESSION/START": {
     request: void;
     response: void;
