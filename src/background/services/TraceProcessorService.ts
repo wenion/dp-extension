@@ -1,3 +1,5 @@
+import { distance } from "fastest-levenshtein";
+
 import {
   findFirstDifference,
   isSubsequence,
@@ -14,20 +16,56 @@ type GroupedTraces = {
   otherTraces: Trace[];
 };
 
-type MutationTrace = Trace & {
-  batch: boolean;
+type MutationTrace = Trace;
+
+type StreamingSegment = {
+  start: MutationTrace;
+  end: MutationTrace;
+  updateCount: number;
 };
 
 interface ConversationTurn {
   userAsk?: MutationTrace;
   aiReplies: MutationTrace[];
-  pending?: boolean;
+
+  // Present when a streaming segment has been detected.
+  segment?: StreamingSegment;
 };
 
-type StreamingSegment = {
-  start: MutationTrace;
-  end: MutationTrace;
+type MatchDistance = {
+  partialDistance: number;
+  fullDistance: number;
 };
+
+type InputAskCandidate = MatchDistance & {
+  ask: MutationTrace;
+};
+
+type InputAskCandidates = Map<
+  Trace,
+  InputAskCandidate[]
+>;
+
+type SplitTracesResult = {
+  nonMutationTraces: Trace[];
+  uniqueUserAsks: MutationTrace[];
+  allAIReplies: MutationTrace[];
+};
+
+type TurnAskCandidate = {
+  ask: MutationTrace;
+  inputCount: number;
+};
+
+type TurnAskCandidates = Map<
+  ConversationTurn,
+  TurnAskCandidate[]
+>;
+
+type AskTurnCandidates = Map<
+  MutationTrace,
+  ConversationTurn[]
+>;
 
 export class TraceProcessorService {
 
@@ -188,7 +226,7 @@ export class TraceProcessorService {
     );
 
     const conversationGroups =
-      this.groupConversationTraces(processedTraces);
+      this.groupTracesByTabId(processedTraces);
 
     const processedConversationGroups =
       conversationGroups.map(group =>
@@ -1397,57 +1435,33 @@ export class TraceProcessorService {
     return results;
   }
 
-  private isStreamingUpdate(
-    previous: Trace,
-    current: Trace,
+  private hasMatchingIds(
+    a: Trace,
+    b: Trace,
   ): boolean {
-    const previousMessage = previous.message;
-    const currentMessage = current.message;
-
-    // 1. The current message must be longer.
-    if (
-      previousMessage === undefined ||
-      currentMessage === undefined ||
-      currentMessage.length <= previousMessage.length
-    ) {
-      return false;
-    }
-
-    // 2. All available IDs must be consistent.
-    if (
-      (previous.messageId || current.messageId) &&
-      previous.messageId !== current.messageId
-    ) {
-      return false;
-    }
-
-    if (
-      (previous.eventId || current.eventId) &&
-      previous.eventId !== current.eventId
-    ) {
-      return false;
-    }
-
-    // 3. Reject unusually large message growth.
-    // if (
-    //   previousMessage.length / currentMessage.length < 0.3
-    // ) {
-    //   return false;
-    // }
-
-    // 3. Check whether the message prefixes match.
-    const compareLength = Math.min(
-      previousMessage.length,
-      Math.max(20, Math.ceil(currentMessage.length / 3)),
-    );
-
     return (
-      previousMessage.slice(0, compareLength) ===
-      currentMessage.slice(0, compareLength)
+      (
+        !!a.messageId &&
+        a.messageId === b.messageId
+      ) ||
+      (
+        !!a.eventId &&
+        a.eventId === b.eventId
+      )
     );
   }
 
-  private groupConversationTraces(
+  private isSameUserAsk(
+    a: MutationTrace,
+    b: MutationTrace,
+  ): boolean {
+    return (
+      a.message === b.message &&
+      this.hasMatchingIds(a, b)
+    );
+  }
+
+  private groupTracesByTabId(
     traces: Trace[],
   ): Trace[][] {
     const traceGroups =
@@ -1475,247 +1489,852 @@ export class TraceProcessorService {
   }
 
   /**
-   * Filters timestamp-grouped mutations to remove likely batch-rendered messages.
+   * Separates traces into non-mutation traces,
+   * user asks, and AI replies.
    *
-   * Rules:
-   * 1. Keep groups containing only one trace.
-   * 2. Discard groups where all traces have the same author.
-   * 3. For mixed-author groups, find the last human trace:
-   *    - No following traces: keep the human trace.
-   *    - Exactly one following AI trace: keep both.
-   *    - Multiple following traces: discard the entire group.
+   * Preserves all recognized traces, including duplicate
+   * mutations and intermediate streaming updates.
    *
-   * Preserves the original order of retained traces.
+   * Preserves the original order within each collection.
+   * Does not modify the input array or its traces.
    */
-  private deduplicateTimestampMutations(
-    groups: Map<number, MutationTrace[]>,
-  ): MutationTrace[] {
-    const filtered: MutationTrace[] = [];
+  private splitTraces(
+    traces: Trace[],
+  ): SplitTracesResult {
+    const nonMutationTraces: Trace[] = [];
+    const uniqueUserAsks: MutationTrace[] = [];
+    const allAIReplies: MutationTrace[] = [];
 
-    for (const group of groups.values()) {
-      // Keep standalone mutations.
-      if (group.length === 1) {
-        filtered.push(group[0]);
+    for (const trace of traces) {
+      if (trace.eventType !== "mutation") {
+        nonMutationTraces.push(trace);
         continue;
       }
 
-      // Discard same-author batches, likely from historical rendering.
-      const allSameAuthor = group.every(
-        trace => trace.author === group[0].author,
-      );
+      const mutationTrace: MutationTrace = {
+        ...trace,
+      };
 
-      if (allSameAuthor) {
-        continue;
+      if (trace.author === "human") {
+        // Retain only the first occurrence of each user ask.
+        const exists = uniqueUserAsks.some(
+          ask => this.isSameUserAsk(ask, mutationTrace),
+        );
+
+        if (!exists) {
+          uniqueUserAsks.push(mutationTrace);
+        }
+      } else {
+        allAIReplies.push(mutationTrace);
       }
-
-      // Mixed-author batch: keep the last human if followed by zero or one AI reply.
-      // Discard the entire batch if multiple traces follow.
-      const lastHumanIndex = group.findLastIndex(
-        trace => trace.author === "human",
-      );
-
-      if (lastHumanIndex === -1) {
-        continue;
-      }
-
-      const followingTraces = group.slice(
-        lastHumanIndex + 1,
-      );
-
-      if (followingTraces.length > 1) {
-        continue;
-      }
-
-      filtered.push(
-        group[lastHumanIndex],
-        ...followingTraces
-      );
     }
 
-    return filtered;
+    return {
+      nonMutationTraces,
+      uniqueUserAsks,
+      allAIReplies,
+    };
   }
 
   /**
-   * Builds conversation turns from timestamp-filtered mutations.
+   * Groups AI mutations belonging to the same AI reply.
    *
-   * Rules:
-   * 1. Each human trace starts a new conversation turn.
-   * 2. Subsequent AI traces are added to the current turn
-   *    until another human trace appears.
-   * 3. AI traces appearing before the first human are discarded.
-   * 4. Every turn must have a userAsk, while aiReplies
-   *    may contain zero, one, or multiple traces.
+   * Uses the first trace of each group as a fixed
+   * matching reference to prevent indirect ID matching.
    *
-   * Preserves the original trace order.
+   * Preserves all mutation traces and their original order
+   * within each group, including intermediate streaming updates.
    */
-  private buildConversationTurns(
+  private groupAIRepliesById(
     traces: MutationTrace[],
-  ): ConversationTurn[] {
-    const turns: ConversationTurn[] = [];
+  ): MutationTrace[][] {
+    const groups: MutationTrace[][] = [];
 
-    let currentTurn: ConversationTurn | undefined;
+     for (const trace of traces) {
+      const group = groups.find(
+        group => this.hasMatchingIds(group[0], trace),
+      );
 
-    for (const trace of traces) {
-      if (trace.author === "human") {
-        currentTurn = {
-          userAsk: trace,
-          aiReplies: [],
-        };
-
-        turns.push(currentTurn);
-        continue;
-      }
-
-      if (trace.author === "AI") {
-        if (!currentTurn) {
-          currentTurn = {
-            aiReplies: [],
-          };
-
-          turns.push(currentTurn);
-        }
-
-        currentTurn.aiReplies.push(trace);
+      if (group) {
+        group.push(trace);
+      } else {
+        groups.push([trace]);
       }
     }
 
-    return turns;
+    return groups;
   }
 
-  private findStreamingSegments(
-    replies: MutationTrace[],
+  private removeConsecutiveDuplicateReplies(
+    aiReplies: MutationTrace[],
+  ): MutationTrace[] {
+    const uniqueReplies: MutationTrace[] = [];
+
+    for (const reply of aiReplies) {
+      if (!reply.message) {
+        continue;
+      }
+
+      const previous =
+        uniqueReplies[uniqueReplies.length - 1];
+
+      if (previous?.message === reply.message) {
+        continue;
+      }
+
+      uniqueReplies.push(reply);
+    }
+
+    return uniqueReplies;
+  }
+
+  private groupAIRepliesByPrefix(
+    aiReplies: MutationTrace[],
+  ): MutationTrace[][] {
+    const groups: MutationTrace[][] = [];
+
+    let group: MutationTrace[] = [];
+    let prefix: string | undefined;
+
+    for (const current of aiReplies) {
+      const message = current.message?.trimEnd();
+
+      if (!message) {
+        continue;
+      }
+
+      // Start a new group when the fixed prefix no longer matches.
+      if (
+        prefix !== undefined &&
+        !message.startsWith(prefix)
+      ) {
+        groups.push(group);
+        group = [];
+        prefix = undefined;
+      }
+
+      // Use the first message as the fixed group prefix.
+      if (prefix === undefined) {
+        prefix = message;
+      }
+
+      group.push(current);
+    }
+
+    if (group.length > 0) {
+      groups.push(group);
+    }
+
+    return groups;
+  }
+
+  private detectStreamingSegment(
+    aiReplies: MutationTrace[],
+  ): StreamingSegment | undefined {
+    // 1. Require at least two traces.
+    if (aiReplies.length < 2) {
+      return undefined;
+    }
+
+    // 2. Find the first occurrence of the longest message.
+    let longestIndex = 0;
+
+    for (let i = 1; i < aiReplies.length; i++) {
+      const currentLength =
+        aiReplies[i].message?.length ?? 0;
+
+      const longestLength =
+        aiReplies[longestIndex].message?.length ?? 0;
+
+      if (currentLength > longestLength) {
+        longestIndex = i;
+      }
+    }
+
+    const longestTrace = aiReplies[longestIndex];
+    const longestMessage = longestTrace.message;
+
+    if (!longestMessage) {
+      return undefined;
+    }
+
+    // 3. Reject historical replies whose longest message
+    //    is already present at the beginning.
+    if (longestIndex === 0) {
+      return undefined;
+    }
+
+    // 3. Separate traces before and after the longest message.
+    const initialReplies =
+      aiReplies.slice(0, longestIndex + 1);
+
+    const subsequentReplies =
+      aiReplies.slice(longestIndex + 1);
+
+    // 4. Collect unique subsequent messages that are
+    //    not contained in the longest message.
+    const seenMessages = new Set<string>();
+
+    const novelReplies = subsequentReplies.filter(trace => {
+      const message = trace.message;
+
+      if (
+        !message ||
+        longestMessage.includes(message) ||
+        seenMessages.has(message)
+      ) {
+        return false;
+      }
+
+      seenMessages.add(message);
+      return true;
+    });
+
+    // 5. Use the first longest message as the default end.
+    let end = longestTrace;
+    let updateCount = initialReplies.length - 1;
+
+    const midpoint = longestMessage.length / 2;
+
+    // 6. Detect subsequent modifications to the reply.
+    for (const trace of novelReplies) {
+      const message = trace.message!;
+
+      const differenceIndex =
+        findFirstDifference(longestMessage, message);
+
+      // A difference in the first half indicates
+      // a substantially different message.
+      if (differenceIndex < midpoint) {
+        break;
+      }
+
+      // A difference in the second half indicates
+      // a potential modification to the generated reply.
+      end = trace;
+      updateCount++;
+    }
+
+    return {
+      start: aiReplies[0],
+      end,
+      updateCount,
+    };
+  }
+
+  private detectStreamingSegmentsById(
+    aiReplies: MutationTrace[],
   ): StreamingSegment[] {
-    const removeSameNeighborMessages = (
-      traces: MutationTrace[],
-    ): void => {
-      for (let i = traces.length - 1; i > 0; i--) {
-        if (traces[i].message === traces[i - 1].message) {
-          traces.splice(i, 1);
-        }
+    const segments: StreamingSegment[] = [];
+
+    // 1. Group replies by prefix continuity.
+    const groups =
+      this.groupAIRepliesByPrefix(aiReplies);
+
+    for (const group of groups) {
+      // 1. Remove consecutive duplicate messages.
+      const uniqueAIReplies =
+        this.removeConsecutiveDuplicateReplies(group);
+
+      const segment =
+        this.detectStreamingSegment(uniqueAIReplies);
+
+      if (segment) {
+        segments.push(segment);
       }
     }
 
-    const detectStreamingSegments = (
-      traces: MutationTrace[],
-    ): StreamingSegment[] => {
-      const segments: StreamingSegment[] = [];
-
-      let i = 0;
-
-      while (i < traces.length - 1) {
-        const start = i;
-        let end = i;
-
-        while (
-          end + 1 < traces.length &&
-          this.isStreamingUpdate(
-            traces[end],
-            traces[end + 1],
-          )
-        ) {
-          end++;
-        }
-
-        if (end > start) {
-          segments.push({
-            start: traces[start],
-            end: traces[end],
-          });
-
-          i = end + 1;
-        } else {
-          i++;
-        }
-      }
-
-      return segments;
-    }
-
-    // 1. Not enough replies to detect streaming.
-    if (replies.length <= 1) {
-      return [];
-    }
-
-    // 2. Create a copy and remove consecutive duplicates.
-    const deduplicated = [...replies];
-    removeSameNeighborMessages(deduplicated);
-
-    // 3. Find streaming segments.
-    return detectStreamingSegments(deduplicated);
+    return segments;
   }
 
-  private flattenAndCheckTurns(
-    streamingTurns: ConversationTurn[],
-  ): Trace[] {
-    // 1. Flatten conversation turns into traces.
-    const traces: Trace[] = streamingTurns.flatMap(
-      turn =>
-        turn.userAsk
-          ? [turn.userAsk, ...turn.aiReplies]
-          : turn.aiReplies,
-    );
+  /**
+   * Builds conversation turns from identified AI reply groups.
+   *
+   * Detects streaming segments independently within each group.
+   * Consolidates multiple segments into a single conversation turn.
+   *
+   * Does not merge traces across groups.
+   * Does not modify the input groups.
+   */
+  private buildStreamingTurnsById(
+    groups: MutationTrace[][],
+  ): ConversationTurn[] {
+    const streamingTurns: ConversationTurn[] = [];
 
-    // 2. Collect the latest trace for each ID pair.
-    const latestTraceMap = new Map<string, Trace>();
+    for (const group of groups) {
+      // 1. Detect and validate streaming segments.
+      const segments =
+        this.detectStreamingSegmentsById(group);
 
-    for (const trace of traces) {
-      if (!trace.messageId || !trace.eventId) {
+      if (segments.length === 0) {
         continue;
       }
 
-      const key = JSON.stringify([
-        trace.messageId,
-        trace.eventId,
-      ]);
+      // 2. Consolidate valid segments into one.
+      const lastSegment = segments[segments.length - 1];
 
-      latestTraceMap.set(key, trace);
+      const mergedSegment: StreamingSegment = {
+        start: group[0],
+        end: lastSegment.end,
+        updateCount: segments.reduce(
+          (total, segment) =>
+            total + segment.updateCount,
+          0,
+        ),
+      };
+
+      // 3. Build one turn per AI reply group.
+      streamingTurns.push({
+        userAsk: undefined,
+        aiReplies: [mergedSegment.end],
+        segment: mergedSegment,
+      });
     }
 
-    // 3. Replace earlier traces with their latest versions.
-    return traces.map(trace => {
-      if (!trace.messageId || !trace.eventId) {
-        return trace;
+    // 4. Restore chronological streaming order.
+    return streamingTurns.sort(
+      (a, b) =>
+        a.segment!.start.timestamp -
+        b.segment!.start.timestamp,
+    );
+  }
+
+  /**
+   * Removes duplicate streaming turns based on matching
+   * AI reply identifiers.
+   *
+   * Retains the earliest occurrence of each AI stream
+   * and preserves the original turn order.
+   *
+   * Assumes turns are arranged in chronological order.
+   * Does not modify the input array or its turns.
+   */
+  private deduplicateStreamingTurns(
+    turns: ConversationTurn[],
+  ): ConversationTurn[] {
+    const uniqueTurns: ConversationTurn[] = [];
+
+    for (const turn of turns) {
+      const exists = uniqueTurns.some(retained =>
+        turn.aiReplies.some(reply =>
+          retained.aiReplies.some(existing =>
+            existing === reply ||
+            this.hasMatchingIds(existing, reply),
+          ),
+        ),
+      );
+
+      if (exists) {
+        continue;
       }
 
-      const key = JSON.stringify([
-        trace.messageId,
-        trace.eventId,
-      ]);
+      uniqueTurns.push(turn);
+    }
 
-      return latestTraceMap.get(key) ?? trace;
+    return uniqueTurns;
+  }
+
+  /**
+   * Removes suspicious single-update streaming turns
+   * sharing the same start timestamp.
+   *
+   * Preserves:
+   * - Turns with assigned user asks.
+   * - Turns with multiple streaming updates.
+   * - Isolated single-update turns.
+   *
+   * Does not modify the input array.
+   */
+  private filterSuspiciousStreamingTurns(
+    turns: ConversationTurn[],
+  ): ConversationTurn[] {
+    const suspiciousCounts = new Map<number, number>();
+
+    // 1. Count single-update turns by start timestamp.
+    for (const turn of turns) {
+      if (
+        turn.userAsk ||
+        !turn.segment ||
+        turn.segment.updateCount !== 1
+      ) {
+        continue;
+      }
+
+      const timestamp = turn.segment.start.timestamp;
+
+      suspiciousCounts.set(
+        timestamp,
+        (suspiciousCounts.get(timestamp) ?? 0) + 1,
+      );
+    }
+
+    // 2. Remove only clustered single-update turns.
+    return turns.filter(turn => {
+      if (
+        turn.userAsk ||
+        !turn.segment ||
+        turn.segment.updateCount !== 1
+      ) {
+        return true;
+      }
+
+      const timestamp = turn.segment.start.timestamp;
+      const count = suspiciousCounts.get(timestamp) ?? 0;
+
+      if (count <= 1) {
+        return true;
+      }
+
+      return false;
     });
   }
 
-  private filterMutationsByInput(
+  /**
+   * Collects candidate input traces for each streaming turn
+   * within consecutive stream start boundaries.
+   *
+   * Ranks input traces from newest to oldest, preserving
+   * reverse source order for traces with the same timestamp.
+   *
+   * Each input trace belongs to at most one turn.
+   *
+   * Assumes streaming turns and input entries are arranged
+   * in chronological order.
+   * Does not modify the input arrays or their traces.
+   */
+  private matchStreamingTurnWithInputTraces(
+    streamingTurns: ConversationTurn[],
+    inputEntries: [number, Trace[]][],
+  ): Map<ConversationTurn, Trace[]> {
+    const streamingTurnInputCandidates = new Map<
+      ConversationTurn,
+      Trace[]
+    >();
+
+    for (const turn of streamingTurns) {
+      if (!turn.segment) {
+        continue;
+      }
+
+      const upperBound = turn.segment.start.timestamp;
+      const candidates: Trace[] = [];
+
+      // Search input groups from newest to oldest.
+      for (let i = inputEntries.length - 1; i >= 0; i--) {
+        const [timestamp, traces] = inputEntries[i];
+
+        if (timestamp > upperBound) {
+          continue;
+        }
+
+        // Collect traces in reverse order within the same timestamp.
+        for (let j = traces.length - 1; j >= 0; j--) {
+          candidates.push(traces[j]);
+        }
+      }
+
+      streamingTurnInputCandidates.set(turn, candidates);
+    }
+
+    return streamingTurnInputCandidates;
+  }
+
+  /**
+   * Calculates the minimum Levenshtein distance between
+   * the input and any contiguous substring of the target.
+   *
+   * Ignores extra leading and trailing target content.
+   */
+  private partialLevenshteinDistance(
+    input: string,
+    target: string,
+  ): number {
+    if (!input.length) {
+      return 0;
+    }
+
+    if (!target.length) {
+      return input.length;
+    }
+
+    // Fast path for exact substring matches.
+    if (target.includes(input)) {
+      return 0;
+    }
+
+    let previous = new Array<number>(
+      target.length + 1,
+    ).fill(0);
+
+    let current = new Array<number>(
+      target.length + 1,
+    ).fill(0);
+
+    for (let i = 1; i <= input.length; i++) {
+      current[0] = i;
+
+      for (let j = 1; j <= target.length; j++) {
+        const cost =
+          input[i - 1] === target[j - 1]
+            ? 0
+            : 1;
+
+        current[j] = Math.min(
+          previous[j] + 1,
+          current[j - 1] + 1,
+          previous[j - 1] + cost,
+        );
+      }
+
+      [previous, current] = [current, previous];
+    }
+
+    return previous.reduce(
+      (min, value) => Math.min(min, value),
+      input.length,
+    );
+  }
+
+  private compareMatchDistances(
+    a: MatchDistance,
+    b: MatchDistance,
+  ): number {
+    return (
+      a.partialDistance - b.partialDistance ||
+      a.fullDistance - b.fullDistance
+    );
+  }
+
+  private calculateMatchDistance(
+    input: string,
+    message: string,
+  ): MatchDistance {
+    return {
+      partialDistance:
+        this.partialLevenshteinDistance(input, message),
+      fullDistance:
+        distance(input, message),
+    };
+  }
+
+  /**
+   * Matches each input trace against unique user asks.
+   *
+   * Rules:
+   * 1. Only consider asks occurring at or after the input.
+   * 2. Select the best distance pair across eventState
+   *    and originValue.
+   * 3. Prioritize partial distance over full distance.
+   * 4. Break distance ties using temporal proximity.
+   * 5. Retain only mutual first-choice matches.
+   *
+   * Does not modify the input arrays or their traces.
+   */
+  private matchInputTracesWithUserAsks(
+    inputTraces: Trace[],
+    uniqueUserAsks: MutationTrace[],
+  ): Map<Trace, MutationTrace | undefined> {
+    const candidates: InputAskCandidates = new Map();
+
+    const results = new Map<
+      Trace,
+      MutationTrace | undefined
+    >();
+
+    // 1. Build and rank candidates for each input.
+    for (const input of inputTraces) {
+      results.set(input, undefined);
+
+      const contents = [
+        ...new Set(
+          [
+            input.eventState?.trim(),
+            input.originValue?.trim(),
+          ].filter(
+            (content): content is string => !!content,
+          ),
+        ),
+      ];
+
+      if (contents.length === 0) {
+        continue;
+      }
+
+      const askCandidates: InputAskCandidate[] = [];
+
+      for (const ask of uniqueUserAsks) {
+        const message = ask.message?.trim();
+
+        if (!message || ask.timestamp < input.timestamp) {
+          continue;
+        }
+
+        // Select the best distance pair across input contents.
+        const distances = contents.map(content =>
+          this.calculateMatchDistance(content, message),
+        );
+
+        const bestDistance = distances.reduce(
+          (best, current) =>
+            this.compareMatchDistances(current, best) < 0
+              ? current
+              : best,
+        );
+
+        askCandidates.push({
+          ask,
+          ...bestDistance,
+        });
+      }
+
+      // Rank Input -> Ask candidates.
+      askCandidates.sort(
+        (a, b) =>
+          this.compareMatchDistances(a, b) ||
+          a.ask.timestamp - b.ask.timestamp,
+      );
+
+      candidates.set(input, askCandidates);
+    }
+
+    // 2. Find the best input candidate for each user ask.
+    const bestAskInputs = new Map<
+      MutationTrace,
+      MatchDistance & {
+        input: Trace;
+      }
+    >();
+
+    for (const [input, askCandidates] of candidates) {
+      for (const candidate of askCandidates) {
+        const previous = bestAskInputs.get(candidate.ask);
+
+        if (!previous) {
+          bestAskInputs.set(candidate.ask, {
+            input,
+            partialDistance: candidate.partialDistance,
+            fullDistance: candidate.fullDistance,
+          });
+
+          continue;
+        }
+
+        const comparison =
+          this.compareMatchDistances(candidate, previous) ||
+          previous.input.timestamp - input.timestamp;
+
+        if (comparison < 0) {
+          bestAskInputs.set(candidate.ask, {
+            input,
+            partialDistance: candidate.partialDistance,
+            fullDistance: candidate.fullDistance,
+          });
+        }
+      }
+    }
+
+    // 3. Retain only mutual first-choice matches.
+    for (const [input, askCandidates] of candidates) {
+      const best = askCandidates[0];
+
+      if (!best) {
+        continue;
+      }
+
+      const bestInput = bestAskInputs.get(best.ask);
+
+      if (bestInput?.input === input) {
+        results.set(input, best.ask);
+      }
+    }
+
+    return results;
+  }
+
+  /**
+   * Builds Turn -> Ask candidates from matched input traces.
+   *
+   * Preserves the input ranking established by
+   * matchStreamingTurnWithInputTraces.
+   *
+   * Deduplicates asks and counts their supporting input traces.
+   *
+   * Does not assign user asks.
+   */
+  private matchStreamingTurnsWithUserAsks(
+    streamingTurnInputCandidates: Map<
+      ConversationTurn,
+      Trace[]
+    >,
+    inputAskMatches: Map<
+      Trace,
+      MutationTrace | undefined
+    >,
+  ): TurnAskCandidates {
+    const results: TurnAskCandidates = new Map();
+
+    for (const [turn, inputs] of streamingTurnInputCandidates) {
+      const askCounts = new Map<MutationTrace, number>();
+
+      for (const input of inputs) {
+        const ask = inputAskMatches.get(input);
+
+        if (!ask) {
+          continue;
+        }
+
+        askCounts.set(
+          ask,
+          (askCounts.get(ask) ?? 0) + 1,
+        );
+      }
+
+      const candidates: TurnAskCandidate[] =
+        [...askCounts].map(([ask, inputCount]) => ({
+          ask,
+          inputCount,
+        }));
+
+      results.set(turn, candidates);
+    }
+
+    return results;
+  }
+
+  /**
+   * Retains only mutual first-choice Turn -> Ask matches.
+   *
+   * Does not retry alternative candidates.
+   * Does not modify the original turns.
+   */
+  private resolveMutualBestConversationTurns(
+    turnAskCandidates: TurnAskCandidates,
+    askTurnCandidates: AskTurnCandidates,
+  ): ConversationTurn[] {
+    const resolvedTurns: ConversationTurn[] = [];
+
+    for (const [turn, candidates] of turnAskCandidates) {
+      const bestAsk = candidates[0]?.ask;
+
+      if (!bestAsk) {
+        continue;
+      }
+
+      const bestTurn =
+        askTurnCandidates.get(bestAsk)?.[0];
+
+      if (bestTurn !== turn) {
+        continue;
+      }
+
+      resolvedTurns.push({
+        ...turn,
+        userAsk: bestAsk,
+      });
+    }
+
+    return resolvedTurns;
+  }
+
+  /**
+   * Builds Ask -> Turn candidates.
+   *
+   * Only considers turns starting after the user ask.
+   * Ranks turns by descending streaming update count.
+   */
+  private buildAskTurnCandidates(
+    turnAskCandidates: TurnAskCandidates,
+  ): AskTurnCandidates {
+    const results: AskTurnCandidates = new Map();
+
+    for (const [turn, candidates] of turnAskCandidates) {
+      const start = turn.segment?.start.timestamp;
+
+      if (start === undefined) {
+        continue;
+      }
+
+      for (const { ask } of candidates) {
+        // Only consider turns starting after the user ask.
+        if (start < ask.timestamp) {
+          continue;
+        }
+
+        const turns = results.get(ask) ?? [];
+
+        turns.push(turn);
+        results.set(ask, turns);
+      }
+    }
+
+    for (const turns of results.values()) {
+      turns.sort(
+        (a, b) =>
+          a.segment!.start.timestamp -
+            b.segment!.start.timestamp ||
+          (b.segment!.updateCount) -
+            (a.segment!.updateCount),
+      );
+    }
+
+    return results;
+  }
+
+  /**
+   * Collects valid input traces and groups them by timestamp.
+   *
+   * Rules:
+   * 1. Keep keystrokes with non-empty input states.
+   * 2. Remove the previous keystroke if its state is
+   *    extended by the current keystroke.
+   * 3. Keep cut, copy, and paste events with valid
+   *    eventState or originValue.
+   *
+   * Preserves the original order of traces within each group.
+   */
+  private groupInputTracesByTimestamp(
     traces: Trace[],
-    mutationTraces: Trace[],
-  ): Trace[] {
-    const inputSet = new Set<string>();
+  ): Map<number, Trace[]> {
+    const inputGroups = new Map<number, Trace[]>();
 
-    let lastKeystrokeState: string | undefined;
+    let lastKeystrokeTrace: Trace | undefined;
 
-    // 1. Collect valid input states.
+    // 1. Collect valid input traces grouped by timestamp.
     for (const trace of traces) {
       if (trace.eventType === "keystroke") {
         const state = trace.eventState?.trim();
 
-        if (!state) continue;
-
-        // Replace the previous state if the new one extends it.
-        if (
-          lastKeystrokeState &&
-          state.startsWith(lastKeystrokeState)
-        ) {
-          inputSet.delete(lastKeystrokeState);
+        if (!state) {
+          continue;
         }
 
-        inputSet.add(state);
-        lastKeystrokeState = state;
+        const previousState =
+          lastKeystrokeTrace?.eventState?.trim();
 
-        continue;
-      }
+        // Remove the previous keystroke if the new state extends it.
+        if (
+          lastKeystrokeTrace &&
+          previousState &&
+          state.startsWith(previousState)
+        ) {
+          const timestamp = lastKeystrokeTrace.timestamp;
+          const group = inputGroups.get(timestamp);
 
-      if (
+          if (group) {
+            const index = group.indexOf(lastKeystrokeTrace);
+
+            if (index !== -1) {
+              group.splice(index, 1);
+            }
+
+            if (group.length === 0) {
+              inputGroups.delete(timestamp);
+            }
+          }
+        }
+
+        lastKeystrokeTrace = trace;
+      } else if (
         trace.eventType === "cut" ||
         trace.eventType === "copy" ||
         trace.eventType === "paste"
@@ -1723,306 +2342,180 @@ export class TraceProcessorService {
         const eventState = trace.eventState?.trim();
         const originValue = trace.originValue?.trim();
 
-        if (eventState) inputSet.add(eventState);
-        if (originValue) inputSet.add(originValue);
-      }
-    }
-
-    // 2. Filter human mutations and their following AI mutations.
-    const filteredTraces: Trace[] = [];
-    let keepMutations = true;
-
-    for (const trace of mutationTraces) {
-      if (
-        trace.eventType === "mutation" &&
-        trace.author === "human"
-      ) {
-        keepMutations = [...inputSet].some(
-          input => trace.message?.includes(input),
-        );
-      }
-
-      if (
-        trace.eventType === "mutation" &&
-        !keepMutations
-      ) {
+        if (!eventState && !originValue) {
+          continue;
+        }
+      } else {
         continue;
       }
 
-      filteredTraces.push(trace);
+      // Group valid input traces by timestamp.
+      const existing = inputGroups.get(trace.timestamp);
+
+      if (existing) {
+        existing.push(trace);
+      } else {
+        inputGroups.set(trace.timestamp, [trace]);
+      }
     }
 
-    return filteredTraces;
+    return inputGroups;
   }
 
+  /**
+   * Processes mutation traces by detecting AI streaming replies
+   * and recovering their corresponding user asks through
+   * bidirectional candidate matching.
+   *
+   * Processing stages:
+   * 1. Separate traces by event type and author.
+   * 2. Group and filter AI replies by identity.
+   * 3. Detect streaming segments and build conversation turns.
+   * 4. Deduplicate and filter streaming turns.
+   * 5. Group input traces by timestamp.
+   * 6. Match streaming turns with input traces.
+   * 7. Match input traces with user asks globally.
+   * 8. Build bidirectional Turn-Ask candidate mappings.
+   * 9. Resolve mutual first-choice conversation turns.
+   * 10. Correct recovered user ask ordering.
+   * 11. Flatten validated conversation turns.
+   * 12. Merge and sort the final traces.
+   *
+   * Preserves all non-mutation traces and retains mutation traces
+   * from validated conversation turns.
+   *
+   * Returns the final traces ordered by timestamp and source sequence.
+   */
   private processGroupedMutationTraces(
     traces: Trace[],
   ): Trace[] {
-    const sameTimestampGroups =
-      new Map<number, MutationTrace[]>();
-
-    const nonMutationTraces: Trace[] = [];
-
-    //----------------Prepare--------------
-    // 1. Groups mutations sharing the same timestamp.
-    for (const trace of traces) {
-      if (trace.eventType !== "mutation") {
-        nonMutationTraces.push(trace);
-        continue;
-      }
-
-      const group = sameTimestampGroups.get(
-        trace.timestamp,
-      );
-
-      const mutationTrace: MutationTrace = {
-        ...trace,
-        batch: false,
-      };
-
-      if (group) {
-        group.push(mutationTrace);
-      } else {
-        sameTimestampGroups.set(
-          trace.timestamp,
-          [mutationTrace],
-        );
-      }
-    }
-
-    // 2. Mark traces belonging to timestamp batches.
-    for (const group of sameTimestampGroups.values()) {
-      const isBatch = group.length > 1;
-
-      for (const trace of group) {
-        trace.batch = isBatch;
-      }
-    }
-
-    // 3. Filters likely batch-rendered historical messages.
-    const deduplicatedTraces =
-      this.deduplicateTimestampMutations(
-        sameTimestampGroups,
-      );
-
-    //----------------Working--------------
-    // 4. Build conversation turns.
-    const conversationTurns =
-      this.buildConversationTurns(
-        deduplicatedTraces,
-      );
-
-    const streamingTurns: ConversationTurn[] = [];
-    const missingAskStreamingTurns: ConversationTurn[] = [];
-    const streamingAskGroups = new Map<
-      string,
-      ConversationTurn[]
-    >();
-
-    for (const turn of conversationTurns) {
-      const streamingSegments =
-        this.findStreamingSegments(turn.aiReplies);
-
-      const streamingTraces = streamingSegments.map(
-        segment => segment.end,
-      );
-
-      const finalStreamingTraces: MutationTrace[] = [];
-
-      for (let i = 0; i < streamingTraces.length; i++) {
-        let current = streamingTraces[i];
-
-        // Find and merge later streaming updates.
-        for (let j = i + 1; j < streamingTraces.length; j++) {
-          if (
-            this.isStreamingUpdate(
-              current,
-              streamingTraces[j],
-            )
-          ) {
-            current = streamingTraces[j];
-            streamingTraces.splice(j, 1);
-            j--;
-          }
-        }
-
-        // Keep the latest update at the stream's first position.
-        finalStreamingTraces.push(current);
-      }
-
-      if (finalStreamingTraces.length > 0) {
-        turn.aiReplies = finalStreamingTraces;
-        streamingTurns.push(turn);
-
-        const message = turn.userAsk?.message;
-
-        if (message === undefined) {
-          missingAskStreamingTurns.push(turn);
-          continue;
-        }
-
-        const existing = streamingAskGroups.get(message);
-
-        if (existing) {
-          existing.push(turn);
-        } else {
-          streamingAskGroups.set(message, [turn]);
-        }
-      }
-    }
-
-    // let userAskTurns: ConversationTurn[] = [];
-    const userAskMessageMap = new Map<
-      string,
-      ConversationTurn[]
-    >();
-
-    for (const turn of conversationTurns) {
-      const message = turn.userAsk?.message;
-
-      if (message === undefined) {
-        continue;
-      }
-
-      const existing = userAskMessageMap.get(message);
-
-      if (existing) {
-        existing.push(turn);
-      } else {
-        userAskMessageMap.set(message, [turn]);
-
-        // Keep the first turn for each distinct message.
-        // userAskTurns.push(turn);
-      }
-    }
-
-    const duplicateAskCount = [...streamingAskGroups.values()]
-      .reduce((sum, turns) => sum + turns.length - 1, 0);
-
-    let missingAskCount = missingAskStreamingTurns.length;
-
-    const expectedAskCount =
-      streamingTurns.length -
-      duplicateAskCount -
-      missingAskCount;
-
-    const userAskCount = userAskMessageMap.size;
-    const difference = userAskCount - expectedAskCount;
-
-    if (difference > 0) {
-      const unmatchedAskTurns = [...userAskMessageMap]
-        .filter(([message]) => !streamingAskGroups.has(message))
-        .map(([, turns]) =>
-          turns.find(turn => turn.aiReplies.length === 1) ??
-          turns.find(turn => turn.aiReplies.length > 1),
-        )
-        .filter((turn): turn is ConversationTurn => turn !== undefined);
-
-      for (const turn of unmatchedAskTurns) {
-        const reply = turn.aiReplies[0];
-
-        for (const streamingTurn of streamingTurns) {
-          const matched = streamingTurn.aiReplies.some(
-            streamingReply =>
-              (
-                !!reply.messageId &&
-                !!streamingReply.messageId &&
-                reply.messageId === streamingReply.messageId
-              ) ||
-              (
-                !!reply.eventId &&
-                !!streamingReply.eventId &&
-                reply.eventId === streamingReply.eventId
-              ),
-          );
-
-          if (!matched) {
-            continue;
-          }
-
-          // Skip if both turns already have the same user ask.
-          if (
-            streamingTurn.userAsk?.message ===
-            turn.userAsk?.message
-          ) {
-            break;
-          }
-
-          // Update the missing ask count before replacement.
-          if (streamingTurn.userAsk?.message === undefined) {
-            missingAskCount--;
-          }
-
-          // Replace the user ask with the matched candidate.
-          // streamingTurn.userAsk = turn.userAsk;
-          streamingTurn.userAsk!.message = turn.userAsk?.message;
-
-          break;
-        }
-      }
-    }
-
-    if (missingAskCount > 0) {
-      const missingTurns = missingAskStreamingTurns.filter(
-        turn => turn.userAsk?.message === undefined,
-      );
-
-      const usedAsks = new Set(
-        streamingTurns
-          .map(turn => turn.userAsk?.message)
-          .filter((message): message is string =>
-            message !== undefined
-          ),
-      );
-
-      const availableAsks = [...userAskMessageMap]
-        .filter(([message]) => !usedAsks.has(message))
-        .map(([, turns]) => turns[0].userAsk!);
-
-      // Only perform sequential assignment when
-      // the candidate count matches the missing count.
-      if (availableAsks.length === missingTurns.length) {
-        for (let i = 0; i < missingTurns.length; i++) {
-          missingTurns[i].userAsk = availableAsks[i];
-          missingAskCount--;
-        }
-      }
-    }
-
-    // Collapse multiple AI replies sharing the same valid messageId and eventId.
-    for (const turn of streamingTurns) {
-      turn.aiReplies = turn.aiReplies.filter(
-        (reply, index, replies) => {
-          const { messageId, eventId } = reply;
-
-          if (!messageId || !eventId) {
-            return true;
-          }
-
-          return !replies.slice(index + 1).some(
-            later =>
-              later.messageId === messageId &&
-              later.eventId === eventId,
-          );
-        },
-      );
-    }
-
-    const validatedMutationTraces =
-      this.flattenAndCheckTurns(streamingTurns);
-
-    const inputValidatedMutations = this.filterMutationsByInput(
+    // 1. Separate non-mutation traces, unique user asks,
+    //    and AI replies.
+    const {
       nonMutationTraces,
-      validatedMutationTraces,
-    );
+      uniqueUserAsks,
+      allAIReplies,
+    } = this.splitTraces(traces);
 
-    // 8. Merge with non-mutation traces.
-    const mergedTraces: Trace[] = [
-      ...nonMutationTraces,
-      ...inputValidatedMutations,
+    // 2. Group AI replies by identity and retain groups
+    //    with a valid identity and multiple traces.
+    const aiReplyGroups =
+      this.groupAIRepliesById(allAIReplies);
+
+    const identifiedAIReplyGroups =
+      aiReplyGroups.filter(
+        group =>
+          group.length >= 2 &&
+          (!!group[0].messageId || !!group[0].eventId),
+      );
+
+    // 3. Detect streaming segments and build conversation turns.
+    const detectedStreamingTurns =
+      this.buildStreamingTurnsById(
+        identifiedAIReplyGroups,
+      );
+
+    // 4. Remove duplicate AI streams and filter
+    //    suspicious streaming turns.
+    const uniqueStreamingTurns =
+      this.deduplicateStreamingTurns(detectedStreamingTurns);
+
+    const streamingTurns =
+      this.filterSuspiciousStreamingTurns(uniqueStreamingTurns);
+
+    // 5. Group non-mutation input traces by timestamp
+    //    for subsequent user ask matching.
+    const inputGroups: Map<number, Trace[]> =
+      this.groupInputTracesByTimestamp(nonMutationTraces);
+
+    const inputEntries = [...inputGroups];
+
+    // 6. Match streaming turns with input traces.
+    const streamingTurnInputCandidates =
+      this.matchStreamingTurnWithInputTraces(
+        streamingTurns,
+        inputEntries,
+      );
+
+    // 7. Match input traces with user asks globally.
+    const uniqueInputs = [
+      ...new Set(
+        [...streamingTurnInputCandidates.values()].flat(),
+      ),
     ];
 
-    // 9. Sort by sourceSequence in ascending order.
+    const inputAskMatches =
+      this.matchInputTracesWithUserAsks(
+        uniqueInputs,
+        uniqueUserAsks,
+      );
+
+    // 8. Build bidirectional candidate mappings.
+
+    // 8.1. Build horizontal Turn -> Ask candidates.
+    const turnAskCandidates =
+      this.matchStreamingTurnsWithUserAsks(
+        streamingTurnInputCandidates,
+        inputAskMatches,
+      );
+
+    // 8.2. Build vertical Ask -> Turn candidates.
+    const askTurnCandidates =
+      this.buildAskTurnCandidates(
+        turnAskCandidates,
+      );
+
+    // 9. Keep only mutual first-choice conversation turns.
+    const finalConversationTurns =
+      this.resolveMutualBestConversationTurns(
+        turnAskCandidates,
+        askTurnCandidates,
+      );
+
+    // 10. Ensure each recovered user ask precedes
+    //     its first retained AI reply.
+    for (const turn of finalConversationTurns) {
+      const userAsk = turn.userAsk;
+      const reply = turn.aiReplies[0];
+
+      if (!userAsk || !reply) {
+        continue;
+      }
+
+      // Correct the user ask timestamp when necessary.
+      if (userAsk.timestamp >= reply.timestamp) {
+        userAsk.timestamp = reply.timestamp - 1;
+      }
+
+      // Correct the source sequence when necessary.
+      if (
+        reply.sourceSequence !== undefined &&
+        (
+          userAsk.sourceSequence === undefined ||
+          userAsk.sourceSequence >= reply.sourceSequence
+        )
+      ) {
+        userAsk.sourceSequence = reply.sourceSequence - 1;
+      }
+    }
+
+    // 11. Flatten streaming turns into mutation traces.
+    //     Preserve recovered user asks and final AI replies.
+    const validatedMutationTraces: MutationTrace[] =
+      finalConversationTurns.flatMap(turn =>
+        turn.userAsk
+          ? [turn.userAsk, ...turn.aiReplies]
+          : turn.aiReplies,
+      );
+
+    // 12. Merge processed mutations with all non-mutation traces
+    //     and restore chronological order.
+    const mergedTraces: Trace[] = [
+      ...nonMutationTraces,
+      ...validatedMutationTraces,
+    ];
+
+    // 13. Sort traces by timestamp, followed by sourceSequence.
     mergedTraces.sort(
       (a, b) =>
         a.timestamp - b.timestamp ||
