@@ -1,5 +1,9 @@
 import { env } from "@/config/env";
 
+import { MissingAccessTokenError } from "../network/errors/MissingAccessTokenError";
+import { AuthenticationExpiredError } from "../network/errors/AuthenticationExpiredError";
+import { NotificationDefinitions } from "../services/NotificationService/NotificationDefinitions";
+
 import type { ActiveSessionService } from "../services/ActiveSessionService";
 import type { AuthenticationService } from "../services/AuthenticationService";
 import type { BadgeService } from "../services/BadgeService";
@@ -10,9 +14,6 @@ import type { SessionsService } from "../services/SessionsService";
 import type { TabsService } from "../services/TabsService";
 import type { TraceService } from "../services/TraceService";
 import type { TraceProcessorService } from "../services/TraceProcessorService";
-
-import { MissingAccessTokenError } from "../network/errors/MissingAccessTokenError";
-import { NotificationDefinitions } from "../services/NotificationService/NotificationDefinitions";
 
 import type {
   ActiveSession,
@@ -40,6 +41,8 @@ export class ExtensionController {
   private tabsService: TabsService;
   private traceService: TraceService;
   private traceProcessorService: TraceProcessorService;
+
+  private authenticationExpiredPromise?: Promise<void>;
 
   constructor(
     activeSessionService: ActiveSessionService,
@@ -80,8 +83,7 @@ export class ExtensionController {
       await this.sessionsService.fetchSessions();
 
     } catch (error) {
-      if (error instanceof MissingAccessTokenError) {
-        await this.badgeService.setUnauthenticated();
+      if (await this.handleAuthenticationError(error)) {
         return;
       }
 
@@ -167,18 +169,20 @@ export class ExtensionController {
 
     // upload Recording
     void this.uploadRecording(activeSession)
-    .catch(async error => {
-      console.error(
-        "Failed to upload recording",
-        error,
-      );
-
-      if (error instanceof MissingAccessTokenError) {
-        await this.badgeService.setUnauthenticatedWithTabs(
-          this.tabsService.getTabs(),
+      .catch(async error => {
+        console.error(
+          "Failed to upload recording",
+          error,
         );
-      }
-    });
+
+        await this.handleAuthenticationError(error);
+      })
+      .catch(error => {
+        console.error(
+          "Failed to handle authentication error",
+          error,
+        );
+      });
   }
 
   async exitRecording(): Promise<void> {
@@ -206,11 +210,7 @@ export class ExtensionController {
         error,
       );
 
-      if (error instanceof MissingAccessTokenError) {
-        await this.badgeService.setUnauthenticatedWithTabs(
-          this.tabsService.getTabs(),
-        );
-      }
+      await this.handleAuthenticationError(error);
     }
     finally {
       await this.unmount();
@@ -340,12 +340,7 @@ export class ExtensionController {
       return created;
     }
     catch (error) {
-
-      if (error instanceof MissingAccessTokenError) {
-        this.badgeService.setUnauthenticatedWithTabs(
-          this.tabsService.getTabs(),
-        );
-      }
+      await this.handleAuthenticationError(error);
 
       return undefined;
     }
@@ -391,12 +386,6 @@ export class ExtensionController {
       );
 
       await this.activeSessionService.markUploadFailed();
-
-      if (error instanceof MissingAccessTokenError) {
-        this.badgeService.setUnauthenticatedWithTabs(
-          this.tabsService.getTabs(),
-        );
-      }
 
       throw error;
     }
@@ -458,7 +447,7 @@ export class ExtensionController {
         case "AUTH_CODE": {
           await this.authService.completeLogin(msg.code);
 
-          this.updateCurrentBadge();
+          await this.updateCurrentBadge();
 
           sendResponse({ ok: true });
           return;
@@ -589,6 +578,8 @@ export class ExtensionController {
         "Failed to fetch mutation configs on startup:",
         error,
       );
+
+      await this.handleAuthenticationError(error);
     }
 
     await this.matchTabsWithChrome();
@@ -610,7 +601,15 @@ export class ExtensionController {
       }
 
       case UPDATE_MUTATION_CONFIG_MENU_ID: {
-        await this.extensionConfigService.fetchRemoteConfig();
+        try {
+          await this.extensionConfigService.fetchRemoteConfig();
+        }
+        catch (error) {
+          if (!(await this.handleAuthenticationError(error))) {
+            throw error;
+          }
+        }
+
         break;
       }
     }
@@ -670,6 +669,49 @@ export class ExtensionController {
     await this.tabsService.removeTabs(
       orphanedTabIds,
     );
+  }
+
+  private async handleAuthenticationExpired(): Promise<void> {
+    if (!this.authenticationExpiredPromise) {
+      this.authenticationExpiredPromise =
+        (async () => {
+          if (this.authService.isAccessTokenMissing()) {
+            return;
+          }
+
+          await this.authService.clearTokens();
+
+          await this.badgeService.setUnauthenticatedWithTabs(
+            this.tabsService.getTabs(),
+          );
+
+          await this.authService.openLogin();
+        })().finally(() => {
+          this.authenticationExpiredPromise = undefined;
+        });
+    }
+
+    return this.authenticationExpiredPromise;
+  }
+
+  private async handleAuthenticationError(
+    error: unknown,
+  ): Promise<boolean> {
+    if (error instanceof AuthenticationExpiredError) {
+      await this.handleAuthenticationExpired();
+
+      return true;
+    }
+
+    if (error instanceof MissingAccessTokenError) {
+      await this.badgeService.setUnauthenticatedWithTabs(
+        this.tabsService.getTabs(),
+      );
+
+      return true;
+    }
+
+    return false;
   }
 
   private async updateCurrentBadge(): Promise<void> {

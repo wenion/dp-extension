@@ -1,7 +1,7 @@
-import { OAuthApi } from "../api/OAuthApi";
-import { AuthRepository } from "../repositories/AuthRepository";
+import { MissingRefreshTokenError } from "./errors/MissingRefreshTokenError";
 
-import { MissingRefreshTokenError } from "../network/errors/MissingRefreshTokenError";
+import type { OAuthApi } from "../api/OAuthApi";
+import type { AuthRepository } from "../repositories/AuthRepository";
 
 /**
  * Provides OAuth token operations for authenticated HTTP requests.
@@ -13,14 +13,16 @@ import { MissingRefreshTokenError } from "../network/errors/MissingRefreshTokenE
  * - Read the current access token.
  * - Refresh the access token when required.
  * - Persist refreshed tokens.
+ * - Deduplicate concurrent refresh requests.
  *
- * This service does not handle authentication failures. Any exception is
- * propagated to the caller, which is responsible for deciding how to
- * recover (e.g. signing the user out or prompting for login).
+ * Authentication failures are propagated to the caller.
+ * Authentication lifecycle management and user interaction
+ * are handled by the application layer.
  */
-export class OAuthService {
+export class OAuthTokenManager {
   private readonly api: OAuthApi;
   private readonly authRepository: AuthRepository;
+
   private refreshPromise?: Promise<void>;
 
   constructor(
@@ -41,13 +43,6 @@ export class OAuthService {
    */
   getAccessToken(): string | undefined {
     return this.authRepository.getAccessToken();
-  }
-
-  /**
-   * Clears all stored OAuth tokens.
-   */
-  clearTokens(): Promise<void> {
-    return this.authRepository.clear();
   }
 
   /**

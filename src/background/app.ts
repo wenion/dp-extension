@@ -30,7 +30,7 @@ import { ContentScriptService } from "./services/ContentScriptService";
 import { ExtensionConfigService } from "./services/ExtensionConfigService";
 import { ExtensionService } from "./services/ExtensionService";
 import { NotificationService } from "./services/NotificationService";
-import { OAuthService } from "./services/OAuthService";
+import { OAuthTokenManager } from "./network/OAuthTokenManager";
 import { SessionsService } from "./services/SessionsService";
 import { TabsService } from "./services/TabsService";
 import { TraceService } from "./services/TraceService";
@@ -65,13 +65,15 @@ class Application {
   readonly httpClient = new HttpClient();
   readonly oauthApi = new OAuthApi(this.httpClient);
 
-  readonly oauthService = new OAuthService(
+  readonly oauthTokenManager = new OAuthTokenManager(
     this.oauthApi,
     this.authRepository,
   );
 
   readonly authenticatedClient =
-    new AuthenticatedClient(this.oauthService);
+    new AuthenticatedClient(
+      this.oauthTokenManager,
+    );
 
   readonly extensionConfigApi =
     new ExtensionConfigApi(this.authenticatedClient);

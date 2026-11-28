@@ -1,9 +1,11 @@
 import { HttpClient } from "../network/HttpClient";
 
+import { AuthenticationExpiredError } from "./errors/AuthenticationExpiredError";
 import { HttpError } from "./errors/HttpError";
 import { MissingAccessTokenError } from "./errors/MissingAccessTokenError";
+import { MissingRefreshTokenError } from "./errors/MissingRefreshTokenError";
 
-import { OAuthService } from "../services/OAuthService";
+import { OAuthTokenManager } from "./OAuthTokenManager";
 
 import type { RequestOptions } from "@/shared/api";
 
@@ -22,17 +24,21 @@ import type { RequestOptions } from "@/shared/api";
  * passed through unchanged.
  */
 export class AuthenticatedClient extends HttpClient {
-  private readonly oauthService: OAuthService;
+  private readonly tokenManager: OAuthTokenManager;
 
   constructor(
-    oauthService: OAuthService,
+    oauthTokenManager: OAuthTokenManager,
   ) {
     super();
-    this.oauthService = oauthService;
+
+    this.tokenManager = oauthTokenManager;
   }
 
-  protected override appendHeaders(headers: Headers): void {
-    const token = this.oauthService.getAccessToken();
+  protected override appendHeaders(
+    headers: Headers,
+  ): void {
+    const token =
+      this.tokenManager.getAccessToken();
 
     if (!token) {
       throw new MissingAccessTokenError();
@@ -47,6 +53,9 @@ export class AuthenticatedClient extends HttpClient {
   protected override async request<T>(
     options: RequestOptions
   ): Promise<T> {
+    const accessToken =
+      this.tokenManager.getAccessToken();
+
     try {
       return await super.request<T>(options);
     }
@@ -59,15 +68,30 @@ export class AuthenticatedClient extends HttpClient {
       }
 
       try {
-        await this.oauthService.refresh();
+        // Avoid refreshing again if another request
+        // has already refreshed the access token.
+        if (
+          accessToken ===
+          this.tokenManager.getAccessToken()
+        ) {
+          await this.tokenManager.refresh();
+        }
       }
-      catch (e) {
-        console.error(
-          "Failed to refresh authentication",
-          error,
-        );
-        await this.oauthService.clearTokens();
-        throw new MissingAccessTokenError();
+      catch (refreshError) {
+        if (
+          refreshError instanceof MissingRefreshTokenError ||
+          (
+            refreshError instanceof HttpError &&
+            refreshError.status === 401
+          )
+        ) {
+          throw new AuthenticationExpiredError(
+            refreshError,
+          );
+        }
+
+        // Preserve credentials on temporary failures.
+        throw refreshError;
       }
 
       return super.request<T>(options);
